@@ -1,0 +1,15 @@
+name = "pure-veir"
+version = "0.1.0"
+defaultTargets = ["PureVeir"]
+moreLeanArgs = ["--tstack=400000"]
+
+[[require]]
+name = "VeIR"
+git = "https://github.com/spitters/veir"
+rev = "b40c14cc1d91e81ec71d2a61def5a1b7048060e9"
+
+[[lean_lib]]
+name = "PureVeir"
+
+[[lean_lib]]
+name = "PureVeirTest"

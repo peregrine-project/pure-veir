@@ -1,0 +1,202 @@
+module
+
+public import PureVeir.Proof.RcReuse.ApplyFull
+public import PureVeir.Proof.RcReuse.ApplyPap
+import all Veir.Interpreter.Memory.Allocation
+import all Veir.Interpreter.Memory
+import all Veir.Data.LLVM.Int.Basic
+import all Lean.Compiler.LCNF.Basic
+import all Veir.ForLean
+import all Veir.Data.LLVM.Byte.Basic
+import all Veir.Data.LLVM.Ptr.Basic
+import all Veir.Data.Pointer.Basic
+import all Veir.IR.Attribute
+import all Std.Data.ByteSlice
+import all Init.Data.ByteArray.Extra
+import all Init.Data.Repr
+
+/-!
+# The closures of a program at one level of the knot, without leaks
+
+The text of parts of `RCCloN`, `RCKnotJ` and `RCProgKnot`, over the heap of `RcReuse/Heap.lean`.
+-/
+
+@[expose] public section
+
+namespace PureVeir.Proof.RcMain.Live.Reu
+
+open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
+
+variable {T : MTy → TypeAttr} {call : CallOracle} [LiveB] {K : List CEnt}
+
+
+/-- **`CloSpecNC` for `n` words from the companion and the declaration**: an oracle whose
+    companion symbol of `f` runs `cloLitN` with the runtime of `call` satisfies `CloSpecNC … n`
+    when `call` satisfies `CallSpecC` of `f` with `n` parameters. -/
+theorem cloSpecNC_of_callSpecC {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa)
+    {R : RtCtx} {Pg : IProg} {f : Name} {n : Nat} {Bf : List IVal → Nat} {Pre : List IVal → Prop}
+    {call' : CallOracle} {Fw : Nat} (hn : 0 < n)
+    (hw : ∀ a m, call' (R.cloSym f) a m = runFuncCFG T call Fw (cloLitN (mangle (nameStr f)) n) a m)
+    (hcs : CallSpecC R Pg call f n Bf Pre) : CloSpecNC R Pg call' f n Bf Pre := by
+  refine ⟨fun K U G Ap as Tx vs k m m₀ D hv hinv hgl hlv hlen hlive hbytes hrel has hch hcl hbud hpre => ?_⟩
+  rw [hw]
+  subst hlen
+  cases Fw with
+  | zero => exact .inl ⟨none, by simp [runFuncCFG, cloLitN, cloBlockN, bindArgs, runFrom]⟩
+  | succ fw =>
+    have ha := hv.live_ne0 hinv hlive (by omega)
+    rw [cloLitN_run hTp _ fw m has hlive hbytes ha]
+    have hv1 := hv.depth (m.depth + 1)
+    have hch1 : CHeap K U ({ m with depth := m.depth + 1 } : MemoryState) G (as ++ Tx) :=
+      hch.frame (DFrame.depth [] m _) (by simp) (by simp)
+    rcases hcs.spec K U G as Tx vs k _ m₀ D hv1 hinv hgl hlv rfl hrel has hch1 hcl hbud hpre with
+      ⟨op, hop⟩ | ⟨⟨m4, rs⟩, hr, w, hcd, hfc, p, hr2, hplt, U', m₀', D', G', hv', hinv', hext', hrw,
+        hch', hcl', hb'⟩
+    · refine .inl ⟨op, ?_⟩
+      rw [hop]; rfl
+    · simp only at hr2 hv' hch'
+      subst hr2
+      rw [hr]
+      exact OkOrFail.ok ⟨w, hcd, hfc, p, rfl, hplt, U', m₀'.popFrame m.depth, D', G', hv'.popFrame _,
+        heapInv_popFrame hinv' _, hext'.ext hv' (fun e he => ⟨_, hch'.obj e he⟩) (extends_popFrame _ _),
+        RObj_mono_ext (extends_popFrame _ _) w p hrw,
+        hch'.frame (DFrame.popFrame [] _ _) (by simp) (by simp), hcl', hb'⟩
+
+/-- **`ApplySpecC` of an oracle that fails at `pg_apply_1`** (partial correctness: a run that calls
+    it fails). -/
+theorem applySpecC_of_fail {R : RtCtx} {Pg : IProg} {Bf : IVal → IVal → Nat}
+    {Pre : IVal → IVal → Prop} (h : ∀ a m, ∃ op, call (sym "pg_apply_1") a m = .fail op) :
+    ApplySpecC R Pg call Bf Pre :=
+  ⟨fun _ _ _ c x _ _ _ _ m _ _ _ _ _ _ _ _ _ _ _ _ _ => .inl (h _ m)⟩
+
+/-- **`ApplySpecC` from specifications by cases**: when every closure and argument satisfying `P`
+    satisfy the precondition of some specification whose budget is at most `Bf` there. -/
+theorem ApplySpecC.of_local {R : RtCtx} {Pg : IProg} {Bf : IVal → IVal → Nat}
+    {P : IVal → IVal → Prop}
+    (h : ∀ vc vx, P vc vx → ∃ (Bf₀ : IVal → IVal → Nat) (Pre₀ : IVal → IVal → Prop),
+      ApplySpecC R Pg call Bf₀ Pre₀ ∧ Pre₀ vc vx ∧ Bf₀ vc vx ≤ Bf vc vx) :
+    ApplySpecC R Pg call Bf P := by
+  refine ⟨fun K U G c x Tx vc vx k m m₀ D hv hinv hgl hrc hrx hc hx hch hcl hbud hpre => ?_⟩
+  obtain ⟨Bf₀, Pre₀, hs, hp, hle⟩ := h vc vx hpre
+  refine (hs.spec K U G c x Tx vc vx (k + (Bf vc vx - Bf₀ vc vx)) m m₀ D hv hinv hgl hrc hrx hc hx hch
+    hcl (by omega) hp).mono ?_
+  rintro r ⟨w, hcd, hfc, p, hr2, hplt, U', m₀', D', G', hv', hinv', hext, hrw, hch', hcl', hbud'⟩
+  exact ⟨w, hcd, hfc, p, hr2, hplt, U', m₀', D', G', hv', hinv', hext, hrw, hch', hcl', by omega⟩
+
+/-- The one-word case of `CloSpecNC` is `CloSpec1C`. -/
+theorem cloSpec1C_of_NC {R : RtCtx} {Pg : IProg} {f : Name} {Bf : List IVal → Nat}
+    {Pre : List IVal → Prop} (h : CloSpecNC R Pg call f 1 Bf Pre) :
+    CloSpec1C R Pg call f (fun vx => Bf [vx]) (fun vx => Pre [vx]) :=
+  ⟨fun K U G Ap x Tx vx k m m₀ D hv hinv hgl hlive hbytes hrx hx hch hcl hbud hpre =>
+    h.spec K U G Ap [x] Tx [vx] k m m₀ D hv hinv hgl rfl rfl (by simpa using hlive)
+      (fun i hi j hj => by
+        have : i = 0 := by simp at hi; omega
+        subst this; simpa using hbytes j hj)
+      (fun j h1 h2 => by
+        have : j = 0 := by simp at h1; omega
+        subst this; simpa using hrx)
+      (by simpa using hx) hch hcl hbud hpre⟩
+
+/-- **`ApplySpecC` for the closures of a program, at one level**: an oracle `call'` whose
+    `pg_apply_1` runs the emitted `applyRCLit` over `call` satisfies `ApplySpecC` for every
+    closure `pap g us` of a declaration `g ∈ Cs` (`PapPre`, `PapBudget`) when `call` satisfies
+    `CloSpecNC` of every `g ∈ Cs` with `ar g` words: the partial path, the saturating path without
+    captured values, and the saturating path with captured values. -/
+theorem applySpecC_prog {sg8 sg : IntegerType.Signedness}
+    (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
+    {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi : Nat)
+    (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
+    (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fi + 6) decFnLit args m)
+    (hfree : ∀ args m, call (sym "pg_free") args m = pgFreeModel args m)
+    (halloc : ∀ args m, call (sym "pg_alloc") args m = pgAlloc args m)
+    {call' : CallOracle} {F : Nat}
+    (happ : ∀ args m, call' (sym "pg_apply_1") args m = runFuncCFG T call F applyRCLit args m)
+    {R : RtCtx} {Pg : IProg} {Cs : List Name} {ar : Name → Nat} {Bf : Name → List IVal → Nat}
+    {Pre : Name → List IVal → Prop}
+    (har : ∀ g ∈ Cs, R.arity g = ar g) (hPar : ∀ g ∈ Cs, Pg.arity? g = some (ar g))
+    (hbig : ∀ g ∈ Cs, ar g < 8190)
+    (hclo : ∀ g ∈ Cs, CloSpecNC R Pg call g (ar g) (Bf g) (Pre g)) :
+    ApplySpecC R Pg call' (PapBudget ar Bf) (PapPre Cs ar Pre) := by
+  refine ApplySpecC.of_local fun vc vx hp => ?_
+  obtain ⟨g, hg, us, rfl, hlt, hsat⟩ := hp
+  by_cases hpart : us.length + 1 < ar g
+  · refine ⟨fun _ _ => us.length, fun vc _ => ∃ us', vc = .pap g us' ∧ us'.length = us.length,
+      applySpecC_pap hT8 hT hT16 hTp fi hinc hdec hfree halloc happ
+        (by have := hbig g hg; omega) (har g hg) (hPar g hg) hpart, ⟨us, rfl, rfl⟩, ?_⟩
+    simp [PapBudget, hpart]
+  · have hs : us.length + 1 = ar g := by omega
+    have hpre := hsat hs
+    have hle : PapBudget ar Bf (.pap g us) vx = Bf g (us ++ [vx]) + us.length := by
+      simp [PapBudget, hpart]
+    cases hus : us with
+    | nil =>
+      subst hus
+      have h1 : ar g = 1 := by simpa using hs.symm
+      have hspec := hclo g hg
+      rw [h1] at hspec
+      refine ⟨fun _ vx => Bf g [vx], fun vc vx => vc = .pap g [] ∧ Pre g [vx],
+        applySpecC_clo1 hT8 hT hT16 hTp fi hdec hfree happ (by rw [har g hg, h1])
+          (by rw [hPar g hg, h1]) (cloSpec1C_of_NC hspec), ⟨rfl, by simpa using hpre⟩, ?_⟩
+      rw [hle]; simp
+    | cons u us' =>
+      subst hus
+      have hspec := hclo g hg
+      rw [← hs] at hspec
+      refine ⟨cloBudget (Bf g), fun vc vx => ∃ us'', vc = .pap g us'' ∧ us''.length = (u :: us').length ∧
+          Pre g (us'' ++ [vx]),
+        applySpecC_cloN hT8 hT hT16 hTp fi hinc hdec hfree happ (by simp)
+          (by have := hbig g hg; omega) (by rw [har g hg, hs]) (by rw [hPar g hg, hs]) hspec,
+        ⟨u :: us', rfl, rfl, hpre⟩, ?_⟩
+      rw [hle]; simp [cloBudget]
+
+/-! ## The levels of the knot -/
+
+/-- `CloSpecNC` at level `0` of the knot (it fails at every companion symbol). -/
+theorem cloSpecNC_knot_zero [OvfRt] {fi : Nat} {fns : List (ByteArray × Nat × MFunc)} {R : RtCtx} {Pg : IProg}
+    {f : Name} {n : Nat} {Bf : List IVal → Nat} {Pre : List IVal → Prop}
+    (hs1 : R.cloSym f ≠ sym "pg_inc") (hs2 : R.cloSym f ≠ sym "pg_dec")
+    (hs3 : R.cloSym f ≠ sym "pg_free") (hs4 : R.cloSym f ≠ sym "pg_alloc") :
+    CloSpecNC R Pg (knotRC T fi fns 0) f n Bf Pre :=
+  ⟨fun _ _ _ _ _ _ _ _ m _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => .inl ⟨none, knotRC_zero_fn hs1 hs2 hs3 hs4 _ m⟩⟩
+
+/-- `CloSpecNC` at level `k + 1` of the knot from `CallSpecC` at level `k`, when the knot holds the
+    companion `cloLitN` at `f`'s companion symbol. -/
+theorem cloSpecNC_knot_succ [OvfRt] {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa)
+    {fi : Nat} {fns : List (ByteArray × Nat × MFunc)} {R : RtCtx} {Pg : IProg} {f : Name} {n : Nat}
+    {Bf : List IVal → Nat} {Pre : List IVal → Prop} {s : ByteArray} {Fw : Nat} (hn : 0 < n)
+    (hfw : fns.find? (fun q => q.1 == R.cloSym f) = some (s, Fw, cloLitN (mangle (nameStr f)) n))
+    (hs1 : R.cloSym f ≠ sym "pg_inc") (hs2 : R.cloSym f ≠ sym "pg_dec")
+    (hs3 : R.cloSym f ≠ sym "pg_free") (hs4 : R.cloSym f ≠ sym "pg_alloc") {k : Nat}
+    (hcs : CallSpecC R Pg (knotRC T fi fns k) f n Bf Pre) :
+    CloSpecNC R Pg (knotRC T fi fns (k + 1)) f n Bf Pre := by
+  refine cloSpecNC_of_callSpecC hTp (Fw := Fw) hn (fun a m => ?_) hcs
+  show rcLim T fi [] _ (R.cloSym f) a m = _
+  rw [rcLim_other hs1 hs2 hs3 hs4]
+  simp only [hfw]
+
+/-- **The companions of a program in the knot, level by level**: for every `g ∈ Cs`, `CallSpecC`
+    of `g` at level `k` gives `CloSpecNC` of `g` at level `k + 1` (the knot's companion entry calls
+    `g` one level down). It holds for the companion literal `cloLitN` (`cloStep_lit`) and for the
+    output of `compileClo` (`cloStep_compileClo`). -/
+def CloStep [OvfRt] (T : MTy → TypeAttr) (R : RtCtx) (Pg : IProg) (fi : Nat)
+    (fns : List (ByteArray × Nat × MFunc)) (Cs : List Name) (ar : Name → Nat)
+    (Bf : Name → List IVal → Nat) (Pre : Name → List IVal → Prop) : Prop :=
+  ∀ g ∈ Cs, ∀ k, CallSpecC R Pg (knotRC T fi fns k) g (ar g) (Bf g) (Pre g) →
+    CloSpecNC R Pg (knotRC T fi fns (k + 1)) g (ar g) (Bf g) (Pre g)
+
+/-- `CloStep` for a knot holding the literal `cloLitN` at each companion symbol. -/
+theorem cloStep_lit [OvfRt] {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) {fi : Nat}
+    {fns : List (ByteArray × Nat × MFunc)} {R : RtCtx} {Pg : IProg} {Cs : List Name} {ar : Name → Nat}
+    {Bf : Name → List IVal → Nat} {Pre : Name → List IVal → Prop}
+    (hclo : ∀ g ∈ Cs, ∃ s' Fw, fns.find? (fun q => q.1 == R.cloSym g) =
+      some (s', Fw, cloLitN (mangle (nameStr g)) (ar g)))
+    (hcs : ∀ g ∈ Cs, R.cloSym g ≠ sym "pg_inc" ∧ R.cloSym g ≠ sym "pg_dec" ∧
+      R.cloSym g ≠ sym "pg_free" ∧ R.cloSym g ≠ sym "pg_alloc")
+    (hpos : ∀ g ∈ Cs, 0 < ar g) : CloStep T R Pg fi fns Cs ar Bf Pre := by
+  intro g hg k hk
+  obtain ⟨h1, h2, h3, h4⟩ := hcs g hg
+  obtain ⟨s', Fw, hfw⟩ := hclo g hg
+  exact cloSpecNC_knot_succ hTp (hpos g hg) hfw h1 h2 h3 h4 hk
+
+end PureVeir.Proof.RcMain.Live.Reu

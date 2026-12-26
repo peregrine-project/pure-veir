@@ -1,0 +1,12 @@
+{
+  "version": "1.2.0",
+  "packagesDir": ".lake/packages",
+  "name": "«pure-veir»",
+  "lakeDir": ".lake",
+  "packages": [
+    {"url": "https://github.com/spitters/veir", "type": "git", "subDir": null, "scope": "", "rev": "b40c14cc1d91e81ec71d2a61def5a1b7048060e9", "name": "VeIR", "manifestFile": "lake-manifest.json", "inputRev": "b40c14cc1d91e81ec71d2a61def5a1b7048060e9", "inherited": false, "configFile": "lakefile.toml"},
+    {"url": "https://github.com/spitters/veir", "type": "git", "subDir": "ExArray", "scope": "", "rev": "b40c14cc1d91e81ec71d2a61def5a1b7048060e9", "name": "ExArray", "manifestFile": "lake-manifest.json", "inputRev": "b40c14cc1d91e81ec71d2a61def5a1b7048060e9", "inherited": true, "configFile": "lakefile.lean"},
+    {"url": "https://github.com/spitters/veir", "type": "git", "subDir": "lean-ctrees", "scope": "", "rev": "b40c14cc1d91e81ec71d2a61def5a1b7048060e9", "name": "«lean-ctrees»", "manifestFile": "lake-manifest.json", "inputRev": "b40c14cc1d91e81ec71d2a61def5a1b7048060e9", "inherited": true, "configFile": "lakefile.toml"},
+    {"url": "https://github.com/ISTA-PLV/coinductive", "type": "git", "subDir": null, "scope": "", "rev": "a63e4d1905b50da0523e131842fae3fa12027e58", "name": "Coinductive", "manifestFile": "lake-manifest.json", "inputRev": "main", "inherited": true, "configFile": "lakefile.toml"}
+  ]
+}
