@@ -181,16 +181,6 @@ theorem MR.objAt (h : MR φ m₁ m₂) {i a s : Nat} (ho : ObjAt m₂ i a s) : O
   rw [h3] at hf
   exact ⟨o, g1, hl, by simpa using hf.symm, by rw [← g2]; exact h4, by rw [← g3]; exact h5, h6⟩
 
-theorem MR.heapHolds (h : MR φ m₁ m₂) {a n : Nat} (hh : HeapHolds m₂ a n) : HeapHolds m₁ a n := by
-  obtain ⟨o', ho', h1, h2, h3, h4, h5⟩ := hh
-  obtain ⟨i, hi⟩ := Array.getElem?_of_mem ho'
-  obtain ⟨o, g1, g2, g3, g4, g5⟩ := h.get_inv hi
-  have hl : o.live = true := by rw [← g4]; exact h1
-  have hf := g5 hl
-  rw [h2] at hf
-  exact ⟨o, Array.mem_of_getElem? g1, hl, by simpa using hf.symm, by rw [← g2]; exact h3,
-    by rw [← g2, ← g3]; exact h4, by rw [← g2, ← g3]; exact h5⟩
-
 theorem MR.scalarAt (h : MR φ m₁ m₂) {a k w : Nat} (hs : ScalarAt m₂ a k w) : ScalarAt m₁ a k w :=
   ⟨hs.1, h.heapHolds hs.2.1, fun i hi => by rw [← h.byte]; exact hs.2.2 i hi⟩
 
@@ -260,8 +250,54 @@ def numShapesL (M : ModuleEnv vctx) (T : MTy → TypeAttr) (lp : Bool) (t : List
     ((!decide (fn ∈ cntFns) || funcShapedA M T cntTy fn (vmList M fn) (ptrList M fn)) &&
       (decide (fn ∈ cntFns ∧ fn ∉ bodiesT (loopT lp t)) || shapedB M T (loopT lp t) fn))
 
+theorem tailArgs_last {self : String} {bs : List MBlock} {b : MBlock} {o : MOp}
+    (hb : b.ops.toList.getLast? = some o) (ho : ∀ r ty as, o ≠ .call r ty self as) : tailArgs self bs b = none := by
+  unfold tailArgs
+  rw [hb]
+  split
+  · rename_i r ty f args he
+    rw [ite_eq_right]
+    rintro ⟨rfl, -⟩
+    exact ho r ty args (Option.some.inj he)
+  · rfl
+
+/-- **A stub has no self tail call**, for every entry that is not named as the function it ends with. -/
+theorem stubFn_loop {A : ArrCall} (hA : A.sym ≠ "pg_limbs_nat") :
+    loopFn (Prim.Arr.stubFn A) = Prim.Arr.stubFn A := by
+  open Prim.Arr in
+  have h1 : tailArgs A.sym [stEntry A, stGo A, stNo] (stEntry A) = none :=
+    tailArgs_last (o := .icmp (Prim.rg .e 0) 0 (.i 64) (Prim.rg .c A.args.length) (Prim.rg .z 0))
+      (by simp [stEntry, List.getLast?_cons, List.getLast?_append]) (fun _ _ _ h => by cases h)
+  have h2 : tailArgs A.sym [stEntry A, stGo A, stNo] (stGo A) = none :=
+    tailArgs_last (o := .call (Prim.rg .h 0) .ptr "pg_limbs_nat" [(Prim.rg .d 0, .ptr), (Prim.rg .n 1, .i 64)])
+      (by simp [stGo, goOps, List.getLast?_cons, List.getLast?_append])
+      (fun r ty as h => by injection h with _ _ h; exact hA h.symm)
+  have h3 : tailArgs A.sym [stEntry A, stGo A, stNo] stNo = none :=
+    tailArgs_last rfl (fun _ _ _ h => by cases h)
+  unfold loopFn stubFn
+  dsimp only
+  split
+  · rfl
+  · simp only [List.any_cons, List.any_nil, h1, h2, h3, Option.isSome_none, Bool.or_false, Bool.false_eq_true,
+      ↓reduceIte]
+
 /-- **The runtime has no self tail call**: the pass keeps its functions. -/
-theorem cntFns_loop : ∀ fn ∈ cntFns, loopFn fn = fn := by decide +kernel
+theorem cntFns_loop : ∀ fn ∈ cntFns, loopFn fn = fn := by
+  intro f hf
+  have key : ∀ l : List MFunc, (l.all fun f => decide (loopFn f = f)) = true → f ∈ l → loopFn f = f :=
+    fun l h hm => of_decide_eq_true (List.all_eq_true.mp h f hm)
+  unfold cntFns bigFnsC at hf
+  simp only [List.mem_append (s := limbFnsC), List.mem_append (s := recFnsC), List.mem_append (s := midFnsC),
+    List.mem_append (s := mulFnsC), List.mem_append (t := glFnsC), List.mem_append (t := arrCalls.map Prim.Arr.stubFn)] at hf
+  rcases hf with h | h | h | h | (h | h) | h
+  · exact key _ (by decide +kernel) h
+  · exact key _ (by decide +kernel) h
+  · exact key _ (by decide +kernel) h
+  · exact key _ (by decide +kernel) h
+  · exact key _ (by decide +kernel) h
+  · obtain ⟨A, hA, rfl⟩ := List.mem_map.mp h
+    exact stubFn_loop ((show ∀ A ∈ arrCalls, A.sym ≠ "pg_limbs_nat" by decide) A hA)
+  · exact key _ (by decide +kernel) h
 
 theorem cntFns_mem {C : Compiled} (hC : ∀ fn ∈ cntFns, fn ∈ C.module.funcs) (lp : Bool) :
     ∀ fn ∈ cntFns, fn ∈ (loopMod lp C).module.funcs := by
@@ -333,7 +369,7 @@ theorem rootSpecC_table (hT : TOK T) (h : rcFragB ds Cs Bs = true) (hcomp : comp
 variable {t : List (ByteArray × MFunc)}
 
 /-- **The run of the counted knot with loops over any table**, from the specification of `root` with calls. -/
-theorem rcCnt_freed_loopT (hT : TOK T) {K : CallOracle} (hK : KernelRuns K)
+theorem rcCnt_freed_loopT (hT : TOK T) {K : CallOracle} (hK : KernelRuns K) (hA : ArrRuns K)
     (h : rcFragB ds Cs Bs = true) (hfst : t.map (·.1) = (namesC ds Cs Bs).map sym)
     (hbig : "pg_free_big" ∉ namesC ds Cs Bs) (hL : loopOKT lp t = true) {root : Name}
     (hS : RootSpecC T ds Cs t root) (har : arC ds root = 0) {n₀ k : Nat}
@@ -344,11 +380,11 @@ theorem rcCnt_freed_loopT (hT : TOK T) {K : CallOracle} (hK : KernelRuns K)
       (binRt (cntRuntime (checkedRun T) T F K)) (fueled fuel (loopT lp t)) n
       (sym (mangle (nameStr root))) #[] m) (RunFreed m.objects.size k) := by
   have hC : RtCnt cntRep (binRt (guardOracle (cntRuntime (checkedRun T) T F idealK))) :=
-    rtCnt_bin (rtCnt_cntRuntime (checkedRun_ok T) hT.int hT.ptr F idealK_runs)
+    rtCnt_bin (rtCnt_cntRuntime (checkedRun_ok T) hT.int hT.ptr F idealK_runs idealK_arrRuns)
   letI R : NumRt := ⟨binRt (guardOracle (cntRuntime (checkedRun T) T F idealK)),
     cntRuntime (checkedRun T) T F idealK (sym "pg_free_big"),
     fun _ => cntRuntime_freeOK (checkedRun_ok T) hT.ptr F _⟩
-  have hW := cntRuntime_resp (T := T) hK F
+  have hW := cntRuntime_resp (T := T) hK hA F
   have hnw : sym "pg_free_big" ∉ weakNames.map sym := by decide +kernel
   have hbf : t.find? (fun q => q.1 == sym "pg_free_big") = none := by
     have h1 := tabC_none hfst hbig 0
@@ -383,7 +419,7 @@ theorem rcCnt_link_loopT (hT : TOK T) (hM : RcHandlers M) (hrun : cntShapesB M T
     (hgl : GlobalsOK m) (hnla : NLA m) (F fi fuel n : Nat) :
     OkOrFail (knotCnt M T F fi (fueled fuel (loopT lp t)) n (sym (mangle (nameStr root))) #[] m)
       fun r => interpretSym M (sym (mangle (nameStr root))) #[] m = .ok r ∧ RunFreed m.objects.size k r := by
-  have hres := rcCnt_freed_loopT hT (kernelRuns_obj (hK.check (E' := moduleKernels M T) fun _ => rfl)) h hfst
+  have hres := rcCnt_freed_loopT hT (cntKernels_runs hK) (cntKernels_arr M T) h hfst
     hbig hL hS har hev hcost hinv hgl hnla F fi fuel n
   rcases hres with hf | ⟨r, hr, hq⟩
   · exact .inl hf

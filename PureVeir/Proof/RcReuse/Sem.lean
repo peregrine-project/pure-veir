@@ -3,7 +3,7 @@ module
 public import PureVeir.Proof.RcReuse.Own
 public import PureVeir.Proof.RcMain.ProgCheckP
 public import PureVeir.Proof.ReuseInv.ReuseDecl
-public import PureVeir.Proof.ReuseInv.ReuseD
+public import PureVeir.Proof.ReuseInv.HeaderD
 import all PureVeir.Compiler.RC
 import all PureVeir.Compiler.RCReuse
 import all Lean.Compiler.LCNF.Basic
@@ -15,10 +15,11 @@ The pass declares the reset and reuse functions with bodies that the emitter rep
 their signatures only. `progR dr ss` is the program of the counted declarations `dr` with declarations of the
 functions `ss` that have the signatures of the pass and the meaning of the emitted functions:
 
-* a reset for `n` fields returns only on an object with `n` fields, and returns the erased value (the
-  token; the pass passes it to a reuse or releases it, nothing else reads it);
+* a reset for `n` fields returns only on a constructor that has the fields in its mask, or on a box, and returns
+  the erased value (the token; the pass passes it to a reuse or releases it, nothing else reads it). The
+  number of fields may be another than `n`: the emitted function reads it from the header (`skArg`);
 * a reuse returns the constructor of its fields; in the mode without a reset (`reuseD`) its first argument
-  is an object with `n` fields.
+  is a constructor or a box.
 
 The body calls a builtin `semName s`, whose meaning is `semF s`. `callDecl_sem` is the evaluation of a call.
 -/
@@ -30,7 +31,7 @@ namespace PureVeir.Proof.RcMain.Live.Reu
 open Lean Lean.Compiler.LCNF PureVeir.Impure PureVeir.Compiler
 
 /-- The emitted functions of reset and reuse: the reset of `n` fields with the mask `M`, the reuse of a
-    token, the reuse of an object. -/
+    token, the reuse of an object of any size. -/
 inductive Sk
   | reset (n M : Nat)
   | reuse (t n : Nat)
@@ -49,23 +50,43 @@ def skArity : Sk → Nat
   | .reuse _ n => n + 1
   | .reuseD _ n => n + 1
 
-/-- The emitted function (`resetFn_eq`, `resetMFn_eq`, `reuseFn_eq`, `reuseFnD_eq`). -/
+/-- The emitted function (`resetFn_eq`, `resetMFn_eq`, `reuseFn_eq`, `reuseFnD_eq`); the reset and the reuse of an
+    object read the number of fields from the header. -/
 def skFn : Sk → MFunc
-  | .reset n M => resetMLitG (mangle (nameStr (skName (.reset n M)))) n M
+  | .reset n M => resetMLitH (mangle (nameStr (skName (.reset n M)))) n M
   | .reuse t n => reuseLit t n
-  | .reuseD t n => reuseLitD t n
+  | .reuseD t n => reuseLitDH t n
 
-/-- The meaning. -/
+/-- The meaning. The size of the constructor is not asked: the emitted function reads it from the header (`skArg`). -/
 def semF : Sk → List IVal → Option IVal
-  | .reset n _, vs => match vs with
-    | [.ctor ci _ _] => if ci.size = n then some .erased else none
+  | .reset n M, vs => match vs with
+    | [v] => if skArg n M v then some .erased else none
     | _ => none
   | .reuse t n, vs => match vs with
     | _ :: us => some (.ctor (RCB.reuseCI t n) us [])
     | _ => none
   | .reuseD t n, vs => match vs with
-    | .ctor ci _ _ :: us => if ci.size = n then some (.ctor (RCB.reuseCI t n) us []) else none
+    | v :: us => if skArg 0 0 v then some (.ctor (RCB.reuseCI t n) us []) else none
     | _ => none
+
+theorem semF_reset {n M : Nat} {vs : List IVal} {w : IVal} (h : semF (.reset n M) vs = some w) :
+    w = .erased ∧ ∃ v, vs = [v] ∧ skArg n M v = true := by
+  simp only [semF] at h
+  split at h
+  · split at h
+    · rename_i v hv; cases h; exact ⟨rfl, v, rfl, hv⟩
+    · cases h
+  · cases h
+
+theorem semF_reuseD {t n : Nat} {vs : List IVal} {w : IVal} (h : semF (.reuseD t n) vs = some w) :
+    ∃ v us, vs = v :: us ∧ skArg 0 0 v = true ∧ w = .ctor (RCB.reuseCI t n) us [] := by
+  simp only [semF] at h
+  split at h
+  · split at h
+    · rename_i v us hv; cases h; exact ⟨v, us, rfl, hv, rfl⟩
+    · cases h
+  · cases h
+
 
 /-- The builtin that the body calls. -/
 def semName (s : Sk) : Name := .str (skName s) "sem"

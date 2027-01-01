@@ -68,18 +68,20 @@ theorem cloFacts0 {R : RtCtx} {U G : List CEnt} {D : List Nat} {m₀ m : MemoryS
 
 /-- **`pg_inc` keeps the caller's frame** (`Free.incCall_frames` beside the tokens). -/
 theorem incCall_frames {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    (hmx : MaxFails call)
     (fi : Nat) (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
     {U G : List CEnt} {m : MemoryState} {Tk : List Nat} {p : Nat} (h : CHeapX K X U m G Tk)
-    (hcl : CClosed G Tk) (hp : p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws) (hb : total G Tk + 1 < 2 ^ 32)
-    (hlt : p < 2 ^ 64) :
+    (hcl : CClosed G Tk) (hp : p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws) (hlt : p < 2 ^ 64) :
+    (∃ op, call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m = .fail op) ∨
     ∃ m', call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m =
         .ok (m', #[.addr (.val ⟨UInt64.ofNat p⟩)]) ∧ CHeapX K X U m' G (p :: Tk) ∧ DFrame G m m' ∧
       m'.objects = m.objects.map (fun o => if o.frame = some (m.depth + 1) then { o with live := false } else o) ∧
       m'.depth = m.depth ∧
       (∀ b, b < 2 ^ 64 → (p % 2 = 1 ∨ b < p ∨ p + 4 ≤ b) →
         m'.byte (UInt64.ofNat b) = m.byte (UInt64.ofNat b)) := by
-  obtain ⟨m', hrun, hch', hfr, h1⟩ := Free.incCall_frames hT fi hinc h.toCHeapX hcl hp hb hlt
-  exact ⟨m', hrun, h.ofFrame hfr (fun _ he => he) hch', hfr, h1⟩
+  rcases Free.incCall_frames_chk hT hmx fi hinc h.toCHeapX hcl hp hlt with hf | ⟨m', hrun, hch', hfr, h1⟩
+  · exact .inl hf
+  exact .inr ⟨m', hrun, h.ofFrame hfr (fun _ he => he) hch', hfr, h1⟩
 
 /-- **The closure facts with captured arguments**: as `cloFacts0` for `pap f us`; the closure's
     captured words `g.ws` realise `us` in the view, and its fields are live in the view. -/

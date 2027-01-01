@@ -86,10 +86,7 @@ theorem RtModels.of_okOrFail {N : NatRep} {E E' : CallOracle} (h : RtModels N E)
     fun x0 x1 x2 x3 x4 x5 => h' _ (by simp [rtNames, rtExterns]) _ _ _ (h.uint32OfNat x0 x1 x2 x3 x4 x5),
     fun x0 x1 x2 x3 x4 x5 => h' _ (by simp [rtNames, rtExterns]) _ _ _ (h.uint64OfNat x0 x1 x2 x3 x4 x5),
     fun x0 x1 x2 x3 x4 x5 => h' _ (by simp [rtNames, rtExterns]) _ _ _ (h.usizeOfNat x0 x1 x2 x3 x4 x5),
-    fun x0 x1 x2 x3 x4 x5 x6 x7 => h' _ (by simp [rtNames, rtExterns]) _ _ _ (h.pow x0 x1 x2 x3 x4 x5 x6 x7),
-    fun x0 x1 x2 x3 x4 x5 x6 x7 => h' _ (by simp [rtNames, rtExterns]) _ _ _ (h.shiftl x0 x1 x2 x3 x4 x5 x6 x7),
-    fun x0 x1 x2 x3 x4 x5 x6 x7 => h' _ (by simp [rtNames, rtExterns]) _ _ _ (h.gcd x0 x1 x2 x3 x4 x5 x6 x7),
-    fun x0 x1 x2 x3 x4 => h' _ (by simp [rtNames, rtExterns]) _ _ _ (h.log2 x0 x1 x2 x3 x4)⟩
+    fun e he x0 x1 x2 x3 x4 => h' _ (natCalls_rtNames e he) _ _ _ (h.calls e he x0 x1 x2 x3 x4)⟩
 
 /-- The names of a program are not runtime entry points: the symbols of its declarations and
     builtins. -/

@@ -105,6 +105,13 @@ end
 
 /-! ## The function -/
 
+/-- A number with two or more limbs is not 0. -/
+theorem ViewC.ne_zero {m : MemoryState} {a : Nat} {ls : List Nat} (h : ViewC m a ls) (hl : ls.length ≠ 1) :
+    lval ls ≠ 0 := by
+  rcases h with ⟨n, -, -, rfl⟩ | ⟨d, -, -, h⟩
+  · exact absurd rfl hl
+  · omega
+
 /-- The invariant at the head: the exponent `e` is below `2 ^ k`, and `r * b ^ e` is the result. -/
 def PowInvC (m₀ : MemoryState) (x c n k : Nat) (regs : Regs) (m : MemoryState) : Prop :=
   ∃ Lr Lb p q r b e, Own m₀ m (Lr ++ Lb) ∧ regs "x" = some (argPtr x) ∧ regs "r" = some (argPtr p) ∧
@@ -130,7 +137,8 @@ theorem powFnC_spec (hC : MulCallsC call)
       OkOrFail (call (sym "lean_nat_big_mul") #[argPtr p, argPtr q] m1) (RetN m1 (a * b)) :=
     fun hr hp hq ha hb => hM _ _ _ _ _ hr.heap (hr.nla hn0) hp hq ha hb trivial
   refine Safe.func (b := powEntry) (rest := [powOne, powHead, powBody, powMulC,
-    hopBlock "keep" "next" [("r", .ptr)], powNext, powSqrC, powFinC, powDone, oomB]) rfl rfl
+    hopBlock "keep" "next" [("r", .ptr)], powNext, powSqrC, powFinC, powDone, powBig, powBig1, powBase, oomB])
+    rfl rfl
     (P := RetN m (lval as ^ lval bs)) ?_ F
   have b1 : blockOf powFnC.blocks "one" = some powOne := rfl
   have b2 : blockOf powFnC.blocks "head" = some powHead := rfl
@@ -169,7 +177,11 @@ theorem powFnC_spec (hC : MulCallsC call)
     refine ⟨_, rfl, ?_⟩
     run_ops [word_eq (show bs.length < 2 ^ 64 by omega) (show 1 < 2 ^ 64 by decide)]
     refine .ok ⟨bs.length = 1, inferInstance, by run_ops [argBit], fun h => ?_,
-      fun _ => oom_enters hC.limb.alloc rfl hinv' hn0⟩
+      fun h => powBig_enters rfl rfl rfl (by run_ops []) hx (fun hb => ?_)
+        fun _ _ _ => oom_enters hC.limb.alloc rfl hinv' hn0⟩
+    rotate_left
+    · obtain ⟨p1, p2, p3⟩ := pow_base hvx hb (hvb.ne_zero h)
+      exact hret (Own.refl hinv') hx (.inl (by rw [p1]; exact ⟨p2, p3, rfl⟩))
     obtain ⟨s, rfl⟩ := List.length_eq_one_iff.mp h
     have hs := (limbs_cons.mp hvb.limbs).1
     simp only [Enters, b1, powOne]

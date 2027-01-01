@@ -492,6 +492,44 @@ theorem free_rel (hT : TyOK T) (h : MS X.lo X.hi X.Comp X.H X.L X.M X.m) {F : W 
         · have := base_disj h.mr.st.geo (h.mr.st.sub c' h3) hc he none
           omega
 
+/-- **A request of `2^64 - 1` bytes fails**, so every state after it is sound. -/
+theorem alloc_huge (hO : Orc X.lo X.hi X.Comp sig T cM cA) (h : Sim X s) {r n : String} {tn : MTy} {s' : ASt}
+    {l lh : Nat} {al : Bool} (hn : s.get n = some (.num l lh al)) (hl : l = 18446744073709551615) :
+    OpS X s' (fun i => execOp T (cM i) (.call r .ptr "pg_alloc" [(n, tn)]) (X.R i, X.M i))
+      (execOp T cA (.call r .ptr "pg_alloc" [(n, tn)]) (X.ρ, X.m)) := by
+  obtain ⟨vn, un, rn, x, y, e1, e2, h3⟩ := h.get hn
+  have hy : execOp T cA (.call r .ptr "pg_alloc" [(n, tn)]) (X.ρ, X.m) =
+      (raAlloc T slowFail #[.int 64 y] X.m >>= fun q => match q.2.toList with
+        | [rv] => .ok (X.ρ.set r rv, q.1)
+        | _ => .fail none) := by
+    rw [← hO.allocA]
+    simp only [execOp, List.mapM_cons, List.mapM_nil, rn.2, e2]; rfl
+  rcases h3 with ⟨rfl, -⟩ | ⟨rfl, b, rfl, h4, -, -⟩
+  · -- a poison size fails or is undefined in the concrete run
+    have hx : ∀ i, execOp T (cM i) (.call r .ptr "pg_alloc" [(n, tn)]) (X.R i, X.M i) =
+        (pgAlloc #[.int 64 .poison] (padW X.M i) >>= fun q => match q.2.toList with
+          | [rv] => .ok ((X.R i).set r rv, q.1)
+          | _ => .fail none) := fun i => by
+      rw [← hO.alloc]
+      simp only [execOp, List.mapM_cons, List.mapM_nil, rn.1 i, e1]; rfl
+    have : (∃ e, pgAlloc #[.int 64 .poison] (padW X.M none) = .fail e) ∨
+        ∃ e, pgAlloc #[.int 64 .poison] (padW X.M none) = .ub e := by
+      cases hq : pgAlloc #[.int 64 .poison] (padW X.M none) with
+      | fail e => exact .inl ⟨e, rfl⟩
+      | ub e => exact .inr ⟨e, rfl⟩
+      | ok q => simp [pgAlloc] at hq
+    rcases this with ⟨e, h5⟩ | ⟨e, h5⟩
+    · exact .inr (.inl ⟨e, by show execOp _ _ _ _ = _; rw [hx, h5]; rfl⟩)
+    · exact .ub ⟨none, e, by show execOp _ _ _ _ = _; rw [hx, h5]; rfl⟩
+  · have hb := b.isLt
+    have hfail : raAlloc T slowFail #[.int 64 (.val b)] X.m = .fail none := by
+      unfold raAlloc
+      simp only
+      rw [if_neg]
+      · rfl
+      · simp only [allocClasses]; omega
+    exact .failA ⟨none, by rw [hy, hfail]; rfl⟩
+
 /-! ## All calls -/
 
 theorem Sim.ms (h : Sim X s) (hp : s.pend = none) : MS X.lo X.hi X.Comp X.H X.L X.M X.m := by
@@ -523,12 +561,18 @@ theorem call_sound (hT : TyOK T) (hO : Orc X.lo X.hi X.Comp sig T cM cA) (h : Si
     rename_i n tn
     split at hs
     case h_2 => cases hs
-    rename_i l lh hn
+    rename_i l lh al hn
+    split at hs
+    · rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨hl, rfl⟩ := hc
+      obtain rfl := Option.some.inj hs
+      exact alloc_huge hO h hn hl
     split at hs
     case isFalse => cases hs
     rename_i hc
     simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne] at hc
-    obtain ⟨⟨hl, rfl⟩, hrn⟩ := hc
+    obtain ⟨⟨⟨rfl, hl⟩, rfl⟩, hrn⟩ := hc
     exact alloc_sound hT hO h hp hn hl hrn hs
   rename_i hna
   split at hs

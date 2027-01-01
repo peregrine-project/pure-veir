@@ -27,7 +27,7 @@ open PureVeir.Proof.Ren PureVeir.Proof.RcLink PureVeir.Proof.ArenaHm
 open PureVeir.Proof.RcFront PureVeir.Proof.RcBlink PureVeir.Proof.RcTag PureVeir.Proof.RcRlink
 
 variable {vctx : WfIRContext OpCode} {M : ModuleEnv vctx} {T : MTy → TypeAttr} {alc on : Bool} {e : FVarId}
-  {root : Name} {ds : List (Decl .impure)} {projB : Bool} {K : Kd} {X : Cnt} {fc fs : Nat} {A : Tab}
+  {root : Name} {ds : List (Decl .impure)} {projB : Bool} {K : Kd} {X : Cnt} {fc : Nat}
 
 /-- **The borrowing emitter with the arena, from the start of the module.** -/
 theorem rcFrontB_arena_start (hT : TOK T) (hM : ArHandlers M T) (h : rcCheckBB e root ds projB = true)
@@ -49,7 +49,7 @@ theorem rcFrontB_arena_start (hT : TOK T) (hM : ArHandlers M T) (h : rcCheckBB e
 
 /-- **The emitter with reset and reuse with the arena, from the start of the module.** -/
 theorem rcFrontS_arena_start (hT : TOK T) (hM : ArHandlers M T) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hO : rcOutRA alc on root X = true) (hP : rcParsedRA M T alc on root X (arMod alc on C) = true)
     (hA : rcArR root X = true) {n₀ k : Nat}
     (hrun : callDecl (progFull ds) n₀ root [] = .ok (.num k)) (hcost : BudgetS e root ds)

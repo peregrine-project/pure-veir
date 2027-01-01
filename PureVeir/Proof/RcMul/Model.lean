@@ -9,8 +9,8 @@ import all Veir.Interpreter.Memory
 /-!
 # `lean_nat_overflow_mul` in the counted knot
 
-The emitted `Nat.mul` calls `lean_nat_overflow_mul(x, y)` on two unboxed factors when one of them is
-`2^31` or more. The runtime multiplies without overflow and returns a box when the product is below
+The emitted `Nat.mul` calls `lean_nat_overflow_mul(x, y)` on two unboxed factors when their product is
+`2^63` or more. The runtime multiplies without overflow and returns a box when the product is below
 `2^63`, a number object otherwise.
 
 The multiplication development let the knot answer by `ovfMulModel`: the box, with **the same memory**. A linked function

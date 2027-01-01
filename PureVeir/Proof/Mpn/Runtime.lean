@@ -435,9 +435,14 @@ theorem bigRuntime_other (W : Wrapper) (T : MTy → TypeAttr) (F : Nat) (K : Cal
     layer_none _ _ _ _ fun f hf => h f (by simp [hf]),
     layer_none _ _ _ _ fun f hf => h f (by simp [hf]), baseOracle_other K hk ha]
 
+/-- The runtime has no function for a kernel of `natKernels`. -/
+theorem bigRuntime_kernels : ∀ e ∈ natKernels, (∀ f ∈ bigFns ++ (mulFns ++ (midFns ++ limbFns)), e.sym ≠ f.name) ∧
+    e.sym ∉ kernelNames ∧ e.sym ≠ "pg_alloc" := by decide +kernel
+
 /-- **The runtime meets `RtModelsNLA limbRep`**, over `KernelModels` (`KernelModels.runs`): 22
-    fields by VeIR functions, run by the plain `runFuncCFG` at every fuel. The fields `gcd` and `log2`
-    hold because the two symbols fail here; `fullRuntime` has functions for them. -/
+    entry points by VeIR functions, run by the plain `runFuncCFG` at every fuel. The entries `Nat.gcd`,
+    `Nat.log2` and the kernels of `calls` hold because their symbols fail here; `fullRuntime` has functions
+    for the first two. -/
 theorem bigRuntime_models (hW : W.Ok) {T : MTy → TypeAttr}
     (hTi : ∀ w, ∃ sg : IntegerType.Signedness, (T (.i w)).val = .integerType ⟨w, sg⟩)
     (hTp : ∃ pa : LLVM.PointerType, (T .ptr).val = .llvmPointerType pa) (F : Nat)
@@ -450,7 +455,10 @@ theorem bigRuntime_models (hW : W.Ok) {T : MTy → TypeAttr}
   have fn : ∀ f ∈ bigFns, bigRuntime W T F K (sym f.name) =
       W f (runFuncCFG T (lowRuntime W T F K) F f) := fun f hf => layer_mem W T F _ bigFns_names hf
   refine rtModelsNLA_iff.mpr ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, natCalls_cases (natFnNN_two.mpr ?_) (natFnNN_two.mpr ?_) (natFnNN_fail ?_) (natFnNN_fail ?_)
+      fun e he => natFnNN_fail fun a m => ⟨none, by
+        obtain ⟨h1, h2, h3⟩ := bigRuntime_kernels e he
+        rw [bigRuntime_other W T F K h1 h2 h3]⟩⟩
   · exact fn addFn (by simp [bigFns]) ▸ (addFn_spec hC.limb F).wrap hW
   · exact fn subFn (by simp [bigFns]) ▸ (subFn_spec hC.limb F).wrap hW
   · unfold bigRuntime
@@ -483,9 +491,9 @@ theorem bigRuntime_models (hW : W.Ok) {T : MTy → TypeAttr}
       (powFn_spec hC hM (fun a m r h hn => (hMn _ a m r h hn).1) F).wrap hW
   · exact fn shiftlFn (by simp [bigFns]) ▸ (shiftlFn_spec hC F).wrap hW
   · rw [bigRuntime_other W T F K (by decide) (by decide) (by decide)]
-    exact fun _ _ _ _ _ _ _ _ _ => .inl ⟨none, rfl⟩
+    exact fun _ _ => ⟨none, rfl⟩
   · rw [bigRuntime_other W T F K (by decide) (by decide) (by decide)]
-    exact fun _ _ _ _ _ _ => .inl ⟨none, rfl⟩
+    exact fun _ _ => ⟨none, rfl⟩
 
 /-- **`RuntimeSpecNLA` for the runtime of VeIR functions**: the premise of the main theorems. -/
 theorem bigRuntime_spec (hW : W.Ok) {T : MTy → TypeAttr}
@@ -536,8 +544,8 @@ theorem fullRuntime_gl (hW : W.Ok) {T : MTy → TypeAttr}
       (gcdFn_spec hM (fun a m r h hn => (bigRuntime_nla hW T F hKn _ a m r h hn).1) F).wrap hW
   · exact fn log2Fn (by simp [glFns]) ▸ (log2Fn_spec hT hP hC' hZ F).wrap hW
 
-/-- **The runtime with all entry points meets `RtModelsNLA limbRep`**: each of the 24 fields by a VeIR
-    function. -/
+/-- **The runtime with all entry points meets `RtModelsNLA limbRep`**: each of the 24 functions of Lean's
+    runtime by a VeIR function; at the symbols of `natKernels` it fails. -/
 theorem fullRuntime_models (hW : W.Ok) {T : MTy → TypeAttr}
     (hTi : ∀ w, ∃ sg : IntegerType.Signedness, (T (.i w)).val = .integerType ⟨w, sg⟩)
     (hTp : ∃ pa : LLVM.PointerType, (T .ptr).val = .llvmPointerType pa) (F : Nat)
@@ -548,7 +556,10 @@ theorem fullRuntime_models (hW : W.Ok) {T : MTy → TypeAttr}
   have e : ∀ {n : String}, (∀ f ∈ glFns, n ≠ f.name) →
       fullRuntime W T F K (sym n) = bigRuntime W T F K (sym n) := layer_none W T F _
   refine rtModelsNLA_iff.mpr ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, hg, hl⟩
+    ?_, ?_, natCalls_cases (natFnNN_two.mpr ?_) (natFnNN_two.mpr ?_) (natFnNN_two.mpr hg) (natFnNN_one.mpr hl)
+      fun k hk => by
+        rw [e ((show ∀ k ∈ natKernels, ∀ f ∈ glFns, k.sym ≠ f.name by decide +kernel) k hk)]
+        exact h.calls k (List.mem_of_mem_drop hk)⟩
   all_goals rw [e (by decide)]
   all_goals first
     | exact h.add | exact h.sub | exact h.mul | exact h.div | exact h.mod | exact h.land
@@ -627,7 +638,14 @@ theorem glueOracle_nla : OracleNLA glueOracle := by
       unfold toWordExt at h; split at h
       · cases h; exact ⟨hm, rfl⟩
       · cases h
-    simp only [glueTable, List.mem_cons, List.not_mem_nil, or_false] at he
+    have n6 : ∀ g, natExtN g a m = .ok r → NLA r.1 ∧ r.1.depth = m.depth := fun g h => by
+      unfold natExtN at h; split at h
+      · exact retNat_nla h hm
+      · cases h
+    rcases List.mem_append.mp he with he | he
+    · obtain ⟨A, -, rfl⟩ := List.mem_map.mp he
+      exact n6 _ h
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at he
     rcases he with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     all_goals dsimp only at h

@@ -5,21 +5,23 @@ public import PureVeir.Proof.RCCode
 import all Lean.Compiler.LCNF.Basic
 
 /-!
-# A computed check that the sizes agree
+# A computed table of the values of each variable
 
-The evaluator with sizes stops where the evaluator goes on: at an alternative for a constructor with
-fields that is taken for a number or for an object of another size with the same tag. A program of the
-Lean front does not do this, because a `cases` is on a value of its inductive type. The λpure program
-has no types, so this file gives a property of the compiled program that a computation checks.
+The gate of the programs without arrays does not use this file: the emitted reset and reuse read the number of fields from
+the header, so no size must be known, and `Total.lean` gives the budget of a run. The array route (`ArrFront/FlowA`) uses
+the definitions of the table and of the instances.
 
 `A : Tab` states for each variable and each function result which values it can have: numbers, the
 objects of a constructor application (`It.obj`, with the variables of its fields), the partial
 applications of a function (`It.clo`, with the number of the captured arguments), a join point.
 `genC` lists what a code demands of `A`; `flowB A fuel ds` checks all demands of the program. A demand
-for `Tg.bad` cannot be met: it stands for an alternative of the wrong size.
+for `Tg.bad` cannot be met: it stands for code outside the fragment.
 
-`sizes_of_flow`: if `flowB` holds, then every result of the evaluator is a result of the evaluator
-with sizes. The table `A` is found by a computation that needs no proof (`solve`).
+`sizes_of_flow`: if `flowB` holds, then the values of a run are in the table, and the run is one of the evaluator with a
+budget. The table `A` is found by a computation that needs no proof (`solve`).
+
+**Instances**. `flowB` has one set for each variable. `flowK` takes a table with instances of the
+functions, one for each context of a call (`solveK`); `sizes_of_flowK` is its soundness.
 -/
 
 @[expose] public section
@@ -49,10 +51,41 @@ inductive Tg
   | var (g : Name) (x : FVarId)
   | res (g : Name)
   | bad
+  /-- no variable: the function of which `i` is an instance (`It.clo`); no entry: `i` itself -/
+  | base (i : Name)
+  /-- no variable: the instance that the `let` of `y` in the instance `f` calls (`It.clo`); no entry: the called
+      function itself -/
+  | site (f : Name) (y : FVarId)
+  /-- no variable: the instances (`It.clo`); no entry: every function is its one instance -/
+  | insts
   deriving DecidableEq, Hashable
 
 /-- The abstract values of each target. -/
 abbrev Tab := Tg → List It
+
+/-- The function of which `i` is an instance. -/
+def fnOf (A : Tab) (i : Name) : Name :=
+  match A (.base i) with
+  | .clo g _ :: _ => g
+  | _ => i
+
+/-- The instance of `g` that the `let` of `y` in the instance `f` calls. -/
+def siteOf (A : Tab) (f : Name) (y : FVarId) (g : Name) : Name :=
+  match A (.site f y) with
+  | .clo i _ :: _ => i
+  | _ => g
+
+/-- `i` is one of the instances of the table. -/
+def instB (A : Tab) (i : Name) : Bool := (A .insts).isEmpty || decide (.clo i 0 ∈ A .insts)
+
+/-- The table without instances. -/
+def mono (A : Tab) : Tab
+  | .base _ => []
+  | .site _ _ => []
+  | .insts => []
+  | .var g x => A (.var g x)
+  | .res g => A (.res g)
+  | .bad => A .bad
 
 /-- Demands: the abstract value is in the set of the target. -/
 abbrev Gen := List (Tg × It)
@@ -72,11 +105,14 @@ def prms (P : IProg) (g : Name) : List FVarId :=
   | some d => declParams d
   | none => []
 
-/-- The result of a builtin is a number. -/
-def primG (P : IProg) (g : Name) : Gen :=
+/-- The result of a builtin is a number. `i` is the instance of `g`. -/
+def primG (P : IProg) (g i : Name) : Gen :=
   match P.decl? g with
   | some _ => []
-  | none => [(.res g, .num)]
+  | none => [(.res i, .num)]
+
+/-- `i` is an instance of `g`. -/
+def callG (A : Tab) (i g : Name) : Gen := if instB A i = true ∧ fnOf A i = g then [] else badG
 
 /-- The sets of the arguments flow to the parameters. -/
 def flow (g : Name) : List FVarId → List (List It) → Gen
@@ -99,10 +135,10 @@ def genA (P : IProg) (A : Tab) : Nat → List It → List (List It) → Tg → G
   | _, S, [], t => toG t S
   | 0, _, _ :: _, _ => badG
   | n + 1, S, Sa :: Ss, t => S.flatMap fun
-    | .clo g k => match P.arity? g with
-      | some ar => flow g ((prms P g).drop k) (Sa :: Ss) ++
-          if k + (Ss.length + 1) < ar then [(t, .clo g (k + (Ss.length + 1)))]
-          else primG P g ++ genA P A n (A (.res g)) ((Sa :: Ss).drop (ar - k)) t
+    | .clo i k => match P.arity? (fnOf A i) with
+      | some ar => flow i ((prms P (fnOf A i)).drop k) (Sa :: Ss) ++
+          if k + (Ss.length + 1) < ar then [(t, .clo i (k + (Ss.length + 1)))]
+          else primG P (fnOf A i) i ++ genA P A n (A (.res i)) ((Sa :: Ss).drop (ar - k)) t
       | none => []
     | _ => []
 
@@ -128,17 +164,12 @@ def genL (P : IProg) (A : Tab) (f : Name) (K : Tags) (y : FVarId) : LetValue .im
         | _ => []
       else []
     | _ => []
-  | .fap g as _ => flow g (prms P g) (as.toList.map (argS A f)) ++ primG P g ++ toG (.var f y) (A (.res g))
-  | .pap g as _ => flow g (prms P g) (as.toList.map (argS A f)) ++ [(.var f y, .clo g as.size)]
+  | .fap g as _ => callG A (siteOf A f y g) g ++ (flow (siteOf A f y g) (prms P g) (as.toList.map (argS A f)) ++
+      primG P g (siteOf A f y g) ++ toG (.var f y) (A (.res (siteOf A f y g))))
+  | .pap g as _ => callG A (siteOf A f y g) g ++ (flow (siteOf A f y g) (prms P g) (as.toList.map (argS A f)) ++
+      [(.var f y, .clo (siteOf A f y g) as.size)])
   | .fvar h as => genA P A 16 (A (.var f h)) (as.toList.map (argS A f)) (.var f y)
   | _ => badG
-
-/-- The demand of an alternative: no value of the set takes it with another size. -/
-def szG (S : List It) (a : Alt .impure) : Gen :=
-  if altSz a = 0 then [] else S.flatMap fun
-    | .num => badG
-    | .obj _ t s _ => if isTag t a && s != altSz a then badG else []
-    | _ => []
 
 /-- The demands of a code of the function `f`. -/
 def genC (P : IProg) (A : Tab) (f : Name) : Nat → Tags → Code .impure → Gen
@@ -151,7 +182,7 @@ def genC (P : IProg) (A : Tab) (f : Name) : Nat → Tags → Code .impure → Ge
     | .jps g ps => if g = f then flow f ps (as.toList.map (argS A f)) else badG
     | _ => []
   | n + 1, K, .cases cs => cs.alts.toList.flatMap fun a =>
-      szG (A (.var f cs.discr)) a ++ genC P A f n (tagsA K cs.discr a) a.getCode
+      genC P A f n (tagsA K cs.discr a) a.getCode
   | _ + 1, _, .return x => toG (.res f) (A (.var f x))
   | _, _, _ => badG
 
@@ -161,9 +192,26 @@ def flowG (P : IProg) (A : Tab) (fuel : Nat) (ds : List (Decl .impure)) : Gen :=
     | .code b => genC P A d.name fuel [] b
     | .extern _ => []
 
-/-- **The check of the table.** -/
+/-- **The check of the table**, with one set for each variable. -/
 def flowB (A : Tab) (fuel : Nat) (ds : List (Decl .impure)) : Bool :=
-  (A .bad).isEmpty && (flowG (progC ds) A fuel ds).all fun q => decide (q.2 ∈ A q.1)
+  (A .bad).isEmpty && (flowG (progC ds) (mono A) fuel ds).all fun q => decide (q.2 ∈ mono A q.1)
+
+/-- The demands of the instances of the table. -/
+def flowI (P : IProg) (A : Tab) (fuel : Nat) : Gen :=
+  (A .insts).flatMap fun
+    | .clo i _ => match P.decl? (fnOf A i) with
+      | some d => match d.value with
+        | .code b => genC P A i fuel [] b
+        | .extern _ => []
+      | none => []
+    | _ => []
+
+/-- **The check of a table with instances**: a variable has one set for each instance of its function. An instance is a
+    name; the table says of which function (`Tg.base`), and which instance a call uses (`Tg.site`). So a function that is
+    used at two types can have an instance for each. -/
+def flowK (A : Tab) (fuel : Nat) (root : Name) (ds : List (Decl .impure)) : Bool :=
+  (A .bad).isEmpty && !(A .insts).isEmpty && instB A root && decide (fnOf A root = root) &&
+    (flowI (progC ds) A fuel).all fun q => decide (q.2 ∈ A q.1)
 
 /-! ## The meaning of the table -/
 
@@ -186,10 +234,10 @@ inductive VOK (P : IProg) (A : Tab) : List It → IVal → Prop
       (∀ (i : Nat) (o : IVal), os[i]? = some o → as[i]? = some none → o = .erased) →
       (∀ (i : Nat) (o : IVal) (z : FVarId), os[i]? = some o → as[i]? = some (some z) →
         VOK P A (A (.var g z)) o) → VOK P A S (.ctor ci os [])
-  | pap (S : List It) (g : Name) (us : List IVal) (ar : Nat) : It.clo g us.length ∈ S →
-      P.arity? g = some ar → us.length < ar →
+  | pap (S : List It) (j g : Name) (us : List IVal) (ar : Nat) : It.clo j us.length ∈ S →
+      instB A j = true → fnOf A j = g → P.arity? g = some ar → us.length < ar →
       (∀ (i : Nat) (o : IVal) (z : FVarId), us[i]? = some o → (prms P g)[i]? = some z →
-        VOK P A (A (.var g z)) o) → VOK P A S (.pap g us)
+        VOK P A (A (.var j z)) o) → VOK P A S (.pap g us)
   | jp (S : List It) (g : Name) (ρ : List (FVarId × IVal)) (ps : List FVarId) (b : Code .impure)
       (K : Tags) : It.jps g ps ∈ S → EOK P A g ρ → KOK K ρ → (∀ q ∈ K, q.1 ∉ ps) → COK P A g K b →
       VOK P A S (.jp ρ ps b)
@@ -225,7 +273,7 @@ theorem VOK.mono {S S' : List It} {v : IVal} (h : VOK P A S v) (hs : ∀ i ∈ S
   | str => exact .str _ _
   | num _ _ h => exact .num _ _ (hs _ h)
   | ctor _ _ _ g as h h1 h2 h3 => exact .ctor _ _ _ g as (hs _ h) h1 h2 h3
-  | pap _ _ _ ar h h1 h2 h3 => exact .pap _ _ _ ar (hs _ h) h1 h2 h3
+  | pap _ j _ _ ar h i1 i2 h1 h2 h3 => exact .pap _ j _ _ ar (hs _ h) i1 i2 h1 h2 h3
   | jp _ g _ _ _ K h h1 h2 h3 h4 => exact .jp _ g _ _ _ K (hs _ h) h1 h2 h3 h4
 
 theorem KOK.cons {K : Tags} {ρ : IEnv} (h : KOK K ρ) (y : FVarId) (v : IVal) :
@@ -363,8 +411,8 @@ theorem listRel_len {α β : Type} {r : α → β → Prop} : ∀ {as : List α}
 structure FlowN (P : IProg) (A : Tab) (n : Nat) : Prop where
   code : ∀ f K ρ c v, EOK P A f ρ → KOK K ρ → COK P A f K c → evalCode P n ρ c = .ok v →
     VOK P A (A (.res f)) v ∧ ∃ b, evalCodeS P n ρ c = .ok (v, b)
-  call : ∀ g vs v, PsOK P A g (prms P g) vs → Holds A (primG P g) → callDecl P n g vs = .ok v →
-    VOK P A (A (.res g)) v ∧ ∃ b, callDeclS P n g vs = .ok (v, b)
+  call : ∀ i g vs v, instB A i = true → fnOf A i = g → PsOK P A i (prms P g) vs → Holds A (primG P g i) →
+    callDecl P n g vs = .ok v → VOK P A (A (.res i)) v ∧ ∃ b, callDeclS P n g vs = .ok (v, b)
   app : ∀ k S v Ss vs t w, VOK P A S v → ListRel (VOK P A) Ss vs → Holds A (genA P A k S Ss t) →
     applyVal P n v vs = .ok w → VOK P A (A t) w ∧ ∃ b, applyValS P n v vs = .ok (w, b)
 
@@ -386,6 +434,13 @@ theorem mapM_get {ρ : IEnv} : ∀ {as : List (Arg .impure)} {vs : List IVal}, a
       simp only [List.getElem?_cons_zero, Option.some.injEq] at h3 h4
       subst h3 h4; exact hu
     | succ i => exact h2 i o a' (by simpa using h3) (by simpa using h4)
+
+theorem Holds.inst (hA : A .bad = []) {i g : Name} (h : Holds A (callG A i g)) :
+    instB A i = true ∧ fnOf A i = g := by
+  unfold callG at h
+  split at h
+  · assumption
+  · exact (Holds.bad hA h).elim
 
 /-- The value of a `let`. -/
 theorem flow_let {n : Nat} (hA : A .bad = []) (ih : ∀ m, m < n → FlowN P A m) {f : Name} {ρ : IEnv}
@@ -454,19 +509,23 @@ theorem flow_let {n : Nat} (hA : A .bad = []) (ih : ∀ m, m < n → FlowN P A m
     simp only [evalLet] at hv
     obtain ⟨vs, hvs, hv⟩ := bind_ok_inv hv
     simp only [genL] at hg
-    obtain ⟨h1, b, h2⟩ := ihm.call g vs v (flow_ok (he.args hvs) hg.left.left) hg.left.right hv
+    obtain ⟨i1, i2⟩ := hg.left.inst hA
+    replace hg := hg.right
+    obtain ⟨h1, b, h2⟩ := ihm.call _ g vs v i1 i2 (flow_ok (he.args hvs) hg.left.left) hg.left.right hv
     exact ⟨h1.mono hg.right.sub, _, by simp only [evalLetS, hvs, bind, Res.bind, h2]; rfl⟩
   | pap g as =>
     simp only [evalLet] at hv
     obtain ⟨vs, hvs, hv⟩ := bind_ok_inv hv
     simp only [genL] at hg
+    obtain ⟨i1, i2⟩ := hg.left.inst hA
+    replace hg := hg.right
     split at hv
     · rename_i ar har
       split at hv
       · rename_i hl
         cases hv
         have hlen : vs.length = as.size := by rw [(mapM_get hvs).1, Array.length_toList]
-        exact ⟨.pap _ g vs ar (by rw [hlen]; exact hg.right _ List.mem_cons_self) har hl
+        exact ⟨.pap _ _ g vs ar (by rw [hlen]; exact hg.right _ List.mem_cons_self) i1 i2 har hl
           (flow_ok (he.args hvs) hg.left), _,
           by simp only [evalLetS, hvs, bind, Res.bind, har, hl, ite_true]; rfl⟩
       · cases hv
@@ -481,39 +540,10 @@ theorem flow_let {n : Nat} (hA : A .bad = []) (ih : ∀ m, m < n → FlowN P A m
     · cases hv
   | _ => exact (Holds.bad hA hg).elim
 
-/-- An alternative of the right size. -/
-theorem szOK_of {S : List It} {v : IVal} {t : Nat} {l : List (Alt .impure)} {a : Alt .impure}
-    (hA : A .bad = []) (hv : VOK P A S v) (ht : tagOf v = some t) (ha : altOf l t = some a)
-    (hg : Holds A (szG S a)) : szOK v a = true := by
-  unfold szG at hg
-  unfold szOK
-  by_cases hz : altSz a = 0
-  · simp [hz]
-  · rw [ite_eq_right hz] at hg
-    have htag : isTag t a = true := by
-      unfold altOf at ha
-      rcases Option.or_eq_some_iff.1 ha with h1 | ⟨-, h2⟩
-      · exact List.find?_some h1
-      · have := List.find?_some h2
-        cases a with
-        | default => exact absurd rfl hz
-        | ctorAlt => cases this
-        | alt => cases this
-    cases hv with
-    | num _ m h => exact (Holds.bad hA (Holds.flat hg h)).elim
-    | ctor _ ci os g as h =>
-      have h1 := Holds.flat hg h
-      cases ht
-      by_cases hs : ci.size = altSz a
-      · simp [hs]
-      · have : (isTag ci.cidx a && ci.size != altSz a) = true := by simp [htag, hs]
-        simp only [this, ite_true] at h1
-        exact (Holds.bad hA h1).elim
-    | _ => cases ht
-
-/-- **Every result of the evaluator is one of the evaluator with sizes.** -/
+/-- **The values of a run are in the table**, and the run is one of the evaluator with a budget. -/
 theorem flowN (hA : A .bad = []) (hpr : PrimNum P)
-    (hG : ∀ g d b, P.decl? g = some d → d.value = .code b → COK P A g [] b) : ∀ n, FlowN P A n := by
+    (hG : ∀ i d b, instB A i = true → P.decl? (fnOf A i) = some d → d.value = .code b → COK P A i [] b) :
+    ∀ n, FlowN P A n := by
   intro n
   induction n using Nat.strongRecOn with
   | ind n ih =>
@@ -521,7 +551,7 @@ theorem flowN (hA : A .bad = []) (hpr : PrimNum P)
   | zero =>
     refine ⟨?_, ?_, ?_⟩
     · intro _ _ _ _ _ _ _ _ h; simp [evalCode] at h
-    · intro _ _ _ _ _ h; simp [callDecl] at h
+    · intro _ _ _ _ _ _ _ _ h; simp [callDecl] at h
     · intro _ _ _ _ _ _ _ _ _ _ h; simp [applyVal] at h
   | succ n =>
     have ihn := ih n (Nat.lt_succ_self n)
@@ -589,10 +619,9 @@ theorem flowN (hA : A .bad = []) (hpr : PrimNum P)
               unfold altOf at ha
               rcases Option.or_eq_some_iff.1 ha with h1 | ⟨-, h1⟩ <;> exact List.mem_of_find?_eq_some h1
             have h1 := Holds.flat hm hmem
-            have h2 := szOK_of hA (he.look hu) ht' ha h1.left
-            obtain ⟨h3, b', h4⟩ := ihn.code f _ ρ a.getCode v he (hk.alt hu ht' ha) ⟨m, h1.right⟩ hev
+            obtain ⟨h3, b', h4⟩ := ihn.code f _ ρ a.getCode v he (hk.alt hu ht' ha) ⟨m, h1⟩ hev
             exact ⟨h3, _, by
-              simp only [evalCodeS, hu, ht', Option.bind_some, ha, h2, ite_true, h4, bind, Res.bind]; rfl⟩
+              simp only [evalCodeS, hu, ht', Option.bind_some, ha, h4, bind, Res.bind]; rfl⟩
         · cases hev
       | «return» x =>
         simp only [genC] at hm
@@ -600,7 +629,7 @@ theorem flowN (hA : A .bad = []) (hpr : PrimNum P)
         have hx := ofOption_ok hev
         exact ⟨(he.look hx).mono hm.sub, _, by simp only [evalCodeS, hx]; rfl⟩
       | _ => exact (Holds.bad hA (by simpa only [genC] using hm)).elim
-    · intro g vs v hps hpg hev
+    · intro i g vs v i1 i2 hps hpg hev
       simp only [callDecl] at hev
       split at hev
       · rename_i d hd
@@ -610,8 +639,8 @@ theorem flowN (hA : A .bad = []) (hpr : PrimNum P)
           · rename_i hl
             have hp : prms P g = declParams d := by simp only [prms, hd]
             rw [hp] at hps
-            obtain ⟨h1, b', h2⟩ := ihn.code g [] _ b v (hps.bind (.nil g))
-              (fun q hq => by cases hq) (hG g d b hd hb) hev
+            obtain ⟨h1, b', h2⟩ := ihn.code i [] _ b v (hps.bind (.nil i))
+              (fun q hq => by cases hq) (hG i d b i1 (by rw [i2]; exact hd) hb) hev
             exact ⟨h1, b', by simp only [callDeclS, hd, hb, hl, ite_true]; exact h2⟩
           · cases hev
         · cases hev
@@ -638,12 +667,12 @@ theorem flowN (hA : A .bad = []) (hpr : PrimNum P)
         | zero => exact (Holds.bad hA (by simpa only [genA] using hg)).elim
         | succ k =>
         cases hv with
-        | pap _ g ps ar hc har hlt hps =>
+        | pap _ j g ps ar hc i1 i2 har hlt hps =>
           simp only [genA] at hg
           have h2 := Holds.flat hg hc
-          simp only [har] at h2
+          simp only [i2, har] at h2
           have hrel : ListRel (VOK P A) (Sa :: Ss) (u :: us) := .cons h1 hr
-          have hall : PsOK P A g (prms P g) (ps ++ u :: us) := PsOK.app hps (flow_ok hrel h2.left)
+          have hall : PsOK P A j (prms P g) (ps ++ u :: us) := PsOK.app hps (flow_ok hrel h2.left)
           have hlen : (ps ++ u :: us).length = ps.length + (Ss.length + 1) := by
             simp [listRel_len hr]
           simp only [applyVal, har] at hev
@@ -653,7 +682,7 @@ theorem flowN (hA : A .bad = []) (hpr : PrimNum P)
             rw [hlen] at hl
             have h3 := h2.right
             rw [ite_eq_left hl] at h3
-            refine ⟨.pap _ g _ ar (by rw [hlen]; exact h3 _ List.mem_cons_self) har (by rw [hlen]; exact hl)
+            refine ⟨.pap _ j g _ ar (by rw [hlen]; exact h3 _ List.mem_cons_self) i1 i2 har (by rw [hlen]; exact hl)
               hall, _, by simp only [applyValS, har, hlen, hl, ite_true]; rfl⟩
           · rename_i hl
             obtain ⟨r, hr', hev⟩ := bind_ok_inv hev
@@ -661,7 +690,7 @@ theorem flowN (hA : A .bad = []) (hpr : PrimNum P)
             rw [hlen] at hl'
             have h3 := h2.right
             rw [ite_eq_right hl'] at h3
-            obtain ⟨h4, b, h5⟩ := ihn.call g _ r (hall.take ar) h3.left hr'
+            obtain ⟨h4, b, h5⟩ := ihn.call j g _ r i1 i2 (hall.take ar) h3.left hr'
             have hdrop : (ps ++ u :: us).drop ar = (u :: us).drop (ar - ps.length) := by
               rw [List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append]
             have h6 := listRel_drop (ar - ps.length) hrel
@@ -669,6 +698,17 @@ theorem flowN (hA : A .bad = []) (hpr : PrimNum P)
             obtain ⟨h7, b', h8⟩ := ihn.app k _ r _ _ t w h4 h6 h3.right hev
             exact ⟨h7, _, by simp only [applyValS, har, hl, ite_false, bind, Res.bind, h5, h8]; rfl⟩
         | _ => simp [applyVal] at hev
+
+/-- A declared function has no demand of a builtin. -/
+theorem primG_root {ds : List (Decl .impure)} {root i : Name} (hroot : root ∈ ds.map (·.name)) :
+    Holds A (primG (progC ds) root i) := by
+  intro q hq
+  unfold primG at hq
+  split at hq
+  · cases hq
+  · rename_i hn
+    obtain ⟨d, hd, he⟩ := List.mem_map.1 hroot
+    exact absurd he (by simpa using List.find?_eq_none.1 hn d hd)
 
 /-- **The sizes agree in a program that passes the check**: every result of the evaluator is a result
     of the evaluator with sizes. -/
@@ -678,41 +718,124 @@ theorem sizes_of_flow {ds : List (Decl .impure)} {fuel : Nat} (h : flowB A fuel 
     ∃ b, callDeclS (progC ds) n root [] = .ok (v, b) := by
   simp only [flowB, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨hA, h⟩ := h
-  have hG : ∀ g d b, (progC ds).decl? g = some d → d.value = .code b → COK (progC ds) A g [] b := by
-    intro g d b hd hb
+  have hG : ∀ g d b, instB (mono A) g = true → (progC ds).decl? (fnOf (mono A) g) = some d →
+      d.value = .code b → COK (progC ds) (mono A) g [] b := by
+    intro g d b _ hd hb
     obtain ⟨hm, hn⟩ := IProg.ofDecls_decl hd
     refine ⟨fuel, fun q hq => h q (List.mem_flatMap.2 ⟨d, hm, ?_⟩)⟩
     rw [hb, hn]; exact hq
-  refine ((flowN hA (primNum_progC ds) hG n).call root [] v (fun i o z h _ => by simp at h) ?_ hev).2
-  intro q hq
-  unfold primG at hq
-  split at hq
-  · cases hq
-  · rename_i hn
-    obtain ⟨d, hd, he⟩ := List.mem_map.1 hroot
-    exact absurd he (by simpa using List.find?_eq_none.1 hn d hd)
+  exact ((flowN (A := mono A) hA (primNum_progC ds) hG n).call root root [] v rfl rfl
+    (fun i o z h _ => by simp at h) (primG_root hroot) hev).2
+
+/-- **The same with instances.** -/
+theorem sizes_of_flowK {ds : List (Decl .impure)} {fuel : Nat} {root : Name} (h : flowK A fuel root ds = true)
+    {n : Nat} (hroot : root ∈ ds.map (·.name)) {v : IVal} (hev : callDecl (progC ds) n root [] = .ok v) :
+    ∃ b, callDeclS (progC ds) n root [] = .ok (v, b) := by
+  simp only [flowK, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨hA, hI⟩, h1⟩, h2⟩, h⟩ := h
+  have hG : ∀ i d b, instB A i = true → (progC ds).decl? (fnOf A i) = some d → d.value = .code b →
+      COK (progC ds) A i [] b := by
+    intro i d b hi hd hb
+    have hm : It.clo i 0 ∈ A .insts := by
+      rcases Bool.or_eq_true_iff.1 hi with h | h
+      · rw [h] at hI; cases hI
+      · exact of_decide_eq_true h
+    refine ⟨fuel, fun q hq => h q (List.mem_flatMap.2 ⟨_, hm, ?_⟩)⟩
+    simp only [hd, hb]; exact hq
+  exact ((flowN hA (primNum_progC ds) hG n).call root root [] v h1 h2
+    (fun i o z h _ => by simp at h) (primG_root hroot) hev).2
 
 /-! ## The table -/
 
 /-- A table as a list. -/
 def tabOf (l : List (Tg × List It)) : Tab := fun t => (l.lookup t).getD []
 
-/-- One round: the demands that are not met are added. -/
-def step (P : IProg) (fuel : Nat) (ds : List (Decl .impure)) (m : Std.HashMap Tg (List It)) :
-    Std.HashMap Tg (List It) × Bool :=
-  (flowG P (fun t => m.getD t []) fuel ds).foldl (fun (r : Std.HashMap Tg (List It) × Bool) q =>
+/-- One round: the demands `G` that are not met are added. -/
+def step (G : Tab → Gen) (m : Std.HashMap Tg (List It)) : Std.HashMap Tg (List It) × Bool :=
+  (G (fun t => m.getD t [])).foldl (fun (r : Std.HashMap Tg (List It) × Bool) q =>
     let S := r.1.getD q.1 []
     if decide (q.2 ∈ S) || q.1 = .bad then r else (r.1.insert q.1 (q.2 :: S), true)) (m, false)
 
 /-- The rounds, at most `n`. -/
-def solve (P : IProg) (fuel : Nat) (ds : List (Decl .impure)) : Nat → Std.HashMap Tg (List It) →
-    Std.HashMap Tg (List It)
+def rounds (G : Tab → Gen) : Nat → Std.HashMap Tg (List It) → Std.HashMap Tg (List It)
   | 0, m => m
-  | n + 1, m => let r := step P fuel ds m; if r.2 then solve P fuel ds n r.1 else r.1
+  | n + 1, m => let r := step G m; if r.2 then rounds G n r.1 else r.1
+
+/-- The table without instances, from the map `m`. -/
+def solve (P : IProg) (fuel : Nat) (ds : List (Decl .impure)) (n : Nat) (m : Std.HashMap Tg (List It)) :
+    Std.HashMap Tg (List It) := rounds (fun A => flowG P A fuel ds) n m
 
 /-- The table of a map. The map is an argument, so that compiled code computes it once and not at each
     lookup. -/
 def tabM (m : Std.HashMap Tg (List It)) : Tab := fun t => m.getD t []
+
+/-! ### The instances
+
+A call within a group of functions that call each other stays in the context of the caller; every other call has a context
+of its own. There are finitely many contexts; `lim` bounds their number, and after that a call uses the instance that has the
+name of the function. Nothing of this needs a proof: `flowK` checks the table. -/
+
+/-- The calls of a code: the bound variable and the function. -/
+def callsC : Nat → Code .impure → List (FVarId × Name)
+  | n + 1, .let d k => (match d.value with
+      | .fap g _ _ => [(d.fvarId, g)]
+      | .pap g _ _ => [(d.fvarId, g)]
+      | _ => []) ++ callsC n k
+  | n + 1, .jp d k => callsC n d.value ++ callsC n k
+  | n + 1, .cases cs => cs.alts.toList.flatMap fun a => callsC n a.getCode
+  | _, _ => []
+
+/-- The calls of each declared function. -/
+def callsM (fuel : Nat) (ds : List (Decl .impure)) : Std.HashMap Name (List (FVarId × Name)) :=
+  ds.foldl (fun m d => match d.value with
+    | .code b => m.insert d.name (callsC fuel b)
+    | .extern _ => m) {}
+
+/-- The functions that the functions `w` reach. -/
+def reach (m : Std.HashMap Name (List (FVarId × Name))) : Nat → List Name → Std.HashSet Name → Std.HashSet Name
+  | 0, _, s => s
+  | _, [], s => s
+  | n + 1, g :: w, s => if s.contains g then reach m n w s
+      else reach m n ((m.getD g []).map (·.2) ++ w) (s.insert g)
+
+/-- The state of the search: the contexts so far, the entries of the table. -/
+structure InstS where
+  next : Nat := 1
+  seen : Std.HashSet Name := {}
+  tab : Std.HashMap Tg (List It) := {}
+
+/-- The instance of `g` in the context `c`. The context 0 has the functions themselves. -/
+def instN (g : Name) (c : Nat) : Name := if c = 0 then g else .num (.str g "@") c
+
+/-- The instances from the work list `w` of functions with their contexts. -/
+def instsW (m : Std.HashMap Name (List (FVarId × Name))) (rs : Std.HashMap Name (Std.HashSet Name)) (lim : Nat) :
+    Nat → List (Name × Nat) → InstS → InstS
+  | 0, _, s => s
+  | _, [], s => s
+  | n + 1, (g, c) :: w, s =>
+    let i := instN g c
+    if s.seen.contains i then instsW m rs lim n w s else
+    let s := { s with
+      seen := s.seen.insert i
+      tab := (s.tab.insert (.base i) [.clo g 0]).insert .insts (.clo i 0 :: s.tab.getD .insts []) }
+    let (w', s) := (m.getD g []).foldl (fun (r : List (Name × Nat) × InstS) q =>
+      let (c', s) := if !(m.contains q.2) then (0, r.2)
+        else if (rs.getD q.2 {}).contains g then (c, r.2)
+        else if r.2.next < lim then (r.2.next, { r.2 with next := r.2.next + 1 })
+        else (0, r.2)
+      ((q.2, c') :: r.1, { s with tab := s.tab.insert (.site i q.1) [.clo (instN q.2 c') 0] })) ([], s)
+    instsW m rs lim n (w' ++ w) s
+
+/-- The table with instances, from the function `root`. -/
+def solveK (P : IProg) (fuel : Nat) (root : Name) (ds : List (Decl .impure)) (n : Nat) : Std.HashMap Tg (List It) :=
+  let m := callsM fuel ds
+  let rs := ds.foldl (fun (r : Std.HashMap Name (Std.HashSet Name)) d => r.insert d.name (reach m 1000000 [d.name] {})) {}
+  rounds (fun A => flowI P A fuel) n (instsW m rs 4000 1000000 [(root, 0)] {}).tab
+
+/-- The table for a program: without instances if that one passes, else with instances. -/
+def tabS (fuel rounds : Nat) (root : Name) (ds : List (Decl .impure)) : Std.HashMap Tg (List It) :=
+  let m := solve (progC ds) fuel ds rounds {}
+  if flowB (tabM m) fuel ds then m else solveK (progC ds) fuel root ds rounds
 
 /-- **The computed check that the sizes agree.** -/
 def sizeB (fuel rounds : Nat) (ds : List (Decl .impure)) : Bool :=

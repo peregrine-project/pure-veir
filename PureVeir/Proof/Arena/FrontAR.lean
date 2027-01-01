@@ -44,7 +44,7 @@ def rcParsedRA {vctx : WfIRContext OpCode} (M : ModuleEnv vctx) (T : MTy → Typ
 def rcArR (root : Name) (X : Cnt) : Bool := arCheckR X.dr X.ss (X.Cs root) (X.Bs root) root
 
 variable {vctx : WfIRContext OpCode} {M : ModuleEnv vctx} {T : MTy → TypeAttr} {alc on : Bool} {e : FVarId}
-  {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc fs : Nat} {A : Tab}
+  {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc : Nat}
 
 theorem shapedR_arena (hX : cntOf e root ds K = X) (h : cntGate root X = true) {C : Compiled}
     (hC : emitR e root ds K = .ok C) (hO : rcOutRA alc on root X = true)
@@ -61,7 +61,7 @@ theorem shapedR_arena (hX : cntOf e root ds K = X) (h : cntGate root X = true) {
     exact shapedB_sound h1
   simp only [rcOutRA, Bool.and_eq_true] at hO
   have h1 := hp _ hi (by rw [alcFn_inc, tagFn_inc]; decide +kernel)
-  have h2 := hp _ hd (by rw [alcFn_dec, tagFn_dec]; decide +kernel)
+  have h2 := hp _ hd (by rw [alcFn_dec, tagFn_dec]; exact decFnI_ne)
   rw [alcFn_inc, tagFn_inc] at h1
   rw [alcFn_dec, tagFn_dec] at h2
   refine ⟨h1, h2, fun q hq => ?_⟩
@@ -115,11 +115,6 @@ theorem knotR_arena_level (hT : TOK T) (hM : ArHandlers M T) (hX : cntOf e root 
         G.root_ar hrun hcost hst n hm
       rw [inlFnsD_fueled] at this
       exact knotAN_tag_okOrFail htag this
-  have hno : NoBig (fueled (fuel + 4) (tableRT alc on root X)) := by
-    refine noBig_tagT fun q hq => ?_
-    obtain ⟨q₁, hq₁, rfl⟩ := List.mem_map.1 hq
-    obtain ⟨q₂, hq₂, rfl⟩ := List.mem_map.1 hq₁
-    exact noBig_inlT hbig (fuel + 4) (q₂.1, fuel + 4, q₂.2) (List.mem_map.2 ⟨q₂, hq₂, rfl⟩)
   rcases hf with hf | ⟨r, hr, hq⟩
   · exact .inl hf
   · refine .inr ⟨r, hr, ?_, hq⟩
@@ -132,14 +127,14 @@ theorem knotR_arena_level (hT : TOK T) (hM : ArHandlers M T) (hX : cntOf e root 
       rw [he] at n1 n2 n3 n4
       simp [sgRt, n1, n2, n3, n4]
     obtain ⟨rt, hrt⟩ := (letI : OvfRt := ovfOf M; knotAN_nullary hty' hs hr)
-    exact (knotAN_le_interp hT hM hty' hsh hno fi n hrt (a := #[]) trivial hr).1
+    exact (knotAN_le_interp hT hM hty' hsh fi n hrt (a := #[]) trivial (ArStart.nla hst) hr).1
 
 /-- **The program theorem of the emitter with reset and reuse, with the arena.** The statement of
     `rcFrontS_interp` for the module `arMod alc on C` with the allocator and the free function of the arena:
     VeIR's run returns the box of `k`, and at the end every block of the used region is on a free list, or the
     model of the arena fails at every fuel and level (the cases are those of `rcFrontB_arena`). -/
 theorem rcFrontS_arena (hT : TOK T) (hM : ArHandlers M T) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hO : rcOutRA alc on root X = true) (hP : rcParsedRA M T alc on root X (arMod alc on C) = true)
     (hA : rcArR root X = true) {n₀ k : Nat}
     (hrun : callDecl (progFull ds) n₀ root [] = .ok (.num k)) (hcost : BudgetS e root ds)
@@ -149,11 +144,10 @@ theorem rcFrontS_arena (hT : TOK T) (hM : ArHandlers M T) (hX : cntOf e root ds 
     (∃ r, interpretSym M (sym (mangle (nameStr root))) #[] m = .ok r ∧ RunArena lo hi k r) ∨
     ∀ fi fuel n, ∃ op, @knotAN (ovfOf M) T fi (fueled (fuel + 4) (tableRT alc on root X)) n
       (sym (mangle (nameStr root))) #[] m = .fail op := by
-  simp only [rcCheckT, Bool.and_eq_true] at h
-  have h1 := h.1
+  have h1 := h
   simp only [rcCheckR, Bool.and_eq_true] at h1
-  obtain ⟨b, hb⟩ := sizes_of_flow h.2 (srcB_sound h1.1.1).2.2.2.1 (callDecl_srcD h1.1.1 hrun)
-  obtain ⟨⟨m₁, h3⟩, h4⟩ := counted_run h.1 hrun hb
+  obtain ⟨b, hb⟩ := budget_of_check h (callDecl_srcD h1.1.1 hrun)
+  obtain ⟨⟨m₁, h3⟩, h4⟩ := counted_run h hrun hb
   have key := knotR_arena_level hT hM hX h1.1.2 hC hO hP hA h3 (Nat.lt_of_le_of_lt h4 (hcost _ _ hb)) hst hm
   by_cases hex : ∃ fi fuel n r, @knotAN (ovfOf M) T fi (fueled (fuel + 4) (tableRT alc on root X)) n
       (sym (mangle (nameStr root))) #[] m = .ok r

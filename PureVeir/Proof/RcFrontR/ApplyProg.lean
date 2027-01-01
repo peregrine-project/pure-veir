@@ -34,7 +34,7 @@ open PureVeir.Proof.Arena (W padO padMem gapQ viewPad heapInvPad extendsPad glob
 
 attribute [local instance] rankAny
 
-variable {T : MTy → TypeAttr} {call : CallOracle} [NumM] [LiveB]
+variable {T : MTy → TypeAttr} {call : CallOracle} [NumM] [LiveB] [CntBound]
 
 /-- **`CloSpecNC` for `n` words from the companion and the declaration**: an oracle whose
     companion symbol of `f` runs `cloLitN` with the runtime of `call` satisfies `CloSpecNC … n`
@@ -147,7 +147,8 @@ theorem applySpecC_prog0 {wo : W} {sg8 sg : IntegerType.Signedness}
       rw [← hs] at hspec
       refine ⟨cloBudget (Bf g), fun vc vx => ∃ us'', vc = .pap g us'' ∧ us''.length = (u :: us').length ∧
           Pre g (us'' ++ [vx]),
-        applySpecC_cloN hT8 hT hT16 hTp fi hinc hdec hfree happ (by simp)
+        applySpecC_cloN hT8 hT hT16 hTp
+          (fun m => by rw [halloc]; exact pgAlloc_max_fail _ rfl) fi hinc hdec hfree happ (by simp)
           (by have := hbig g hg; omega) (by rw [har g hg, hs]) (by rw [hPar g hg, hs]) hspec,
         ⟨u :: us', rfl, rfl, hpre⟩, ?_⟩
       rw [hle]; simp [cloBudget]
@@ -188,7 +189,7 @@ theorem applySpecC_gap [NumB] (hal : NumM.al) (c : Nat)
     (keepPad (w := some c) hinv).trans hext (fun _ h => h), hrw, hch', hcl', hbud'⟩
 
 /-- **`pg_apply_1` of a world for the closures of a program.** -/
-theorem applySpecC_prog [NumB] (hal : NumM.al) {wo : W} {sg8 sg : IntegerType.Signedness}
+theorem applySpecC_prog [NumB] {wo : W} (hal : wo ≠ none → NumM.al) {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
     {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi : Nat)
@@ -208,7 +209,7 @@ theorem applySpecC_prog [NumB] (hal : NumM.al) {wo : W} {sg8 sg : IntegerType.Si
   cases wo with
   | none => exact applySpecC_prog0 (wo := none) hT8 hT hT16 hTp fi hinc hdec hfree halloc happ har hPar hbig hclo
   | some c =>
-    refine applySpecC_gap hal c (g₀ := runFuncCFG T call F applyRCLit)
+    refine applySpecC_gap (hal nofun) c (g₀ := runFuncCFG T call F applyRCLit)
       (applySpecC_prog0 (wo := some c) hT8 hT hT16 hTp fi hinc hdec hfree halloc (F := F) (fun _ _ => rfl) har hPar
         hbig hclo) (fun a m => by rw [happ]; simp only [wEnt, ite_true]) ?_
     rintro vc vx ⟨g, -, us, hu, -⟩

@@ -1259,7 +1259,7 @@ theorem accessAlignment_abi1 {al : IntegerAttr} (h : al.value = 0) {τ : Attribu
   rw [h]
   simp [hτ]
 
-/-- The ABI alignment of `i8` under the layout of the row is 1: an `llvm.load` of `i8` with no
+/-- The ABI alignment of `i8` under the layout `riscv64` is 1: an `llvm.load` of `i8` with no
     `alignment` attribute requires nothing of its address. -/
 theorem abiAlignment_i8 (sg : IntegerType.Signedness) :
     (DataLayout.riscv64.getTypeABIAlignment (Attribute.of IntegerType ⟨8, sg⟩)).getD 1 = 1 := by
@@ -1938,7 +1938,7 @@ in the shape of the terminator. `opChain_of_shaped` then gives `OpChain`
 (`SimLinkBlocks.lean`), from which `BlockOpsLink` and `FuncLinkCFG` follow for blocks of this
 shape. Loads and stores are not among the shapes: their link needs the alignment premise of
 `step_load`/`step_store`, which is a fact about the states the run reaches, not about the parsed
-operation (see the report).
+operation.
 -/
 
 /-- The VeIR operation `o` computes the model operation `mop`. -/

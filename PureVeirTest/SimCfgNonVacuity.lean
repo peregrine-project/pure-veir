@@ -337,7 +337,7 @@ def transcriptionCheckIn (root : Name) (d : Decl .impure) : MetaM String := do
     | .ok C => C.module.print | .error e => toString e
   return if a == b then s!"{d.name}: same module ({a.length} characters)" else s!"{d.name}: modules differ"
 
-/-- info: "PureVeirTest.VeirFeat.f_partial._closed_0: same module (11378 characters)" -/
+/-- info: "PureVeirTest.VeirFeat.f_partial._closed_0: same module (11507 characters)" -/
 #guard_msgs in
 #eval transcriptionCheckIn `PureVeirTest.VeirFeat.f_partial c0
 

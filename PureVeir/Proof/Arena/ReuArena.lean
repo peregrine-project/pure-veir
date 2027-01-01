@@ -55,6 +55,7 @@ theorem rcMainR_model [OvfRt] {sg8 sg : IntegerType.Signedness} {T : MTy → Vei
       (fun r => k < 2 ^ 63 ∧ r.2 = #[.addr (.val ⟨UInt64.ofNat (2 * k + 1)⟩)] ∧
         ∀ o ∈ r.1.objects, o.frame = none → o.live = false) := by
   letI : LiveB := ⟨True, m.objects.size⟩
+  letI : CntBound := ⟨2 ^ 32⟩
   have hfr := rcFragR_sound h
   have hfl : F root = [] := by
     obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hroot
@@ -67,7 +68,8 @@ theorem rcMainR_model [OvfRt] {sg8 sg : IntegerType.Signedness} {T : MTy → Vei
   rw [hfl] at hS
   have hs := hS.spec [] [] [] [] [] [] 0 m m [] (CountView.refl _ m).toD hinv hgl rfl rfl
     (fun j h1 _ => absurd h1 (Nat.not_lt_zero j)) (fun _ h => by cases h) (fun _ h => by cases h)
-    (cHeap_init m fun _ => Nat.le_refl _) cClosed_init (by simpa [total, selT] using hcost)
+    (cHeap_init m fun _ => Nat.le_refl _) cClosed_init
+    (Nat.lt_of_le_of_lt (Nat.le_of_eq (by simp [total, selT])) hcost)
     ⟨⟨n₀, _, hrun⟩, by simp⟩
   refine OkOrFail.mono hs ?_
   rintro r ⟨w, ⟨n', hw⟩, -, p, hr, hp, U, m₀', D', G, hv, -, hext, hrel, hch, hcl, -⟩

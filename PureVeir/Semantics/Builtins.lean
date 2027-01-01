@@ -1,6 +1,7 @@
 module
 
 public import PureVeir.Semantics.Impure
+public import PureVeir.Semantics.NatCall
 
 /-!
 # Builtins of the λpure semantics
@@ -36,6 +37,15 @@ def nat2 (f : Nat → Nat → Val) : Nat × (List Val → Option Val) :=
 def nat1 (f : Nat → Val) : Nat × (List Val → Option Val) :=
   (1, fun | [.nat a] => some (f a) | _ => none)
 
+/-- The number in a value. -/
+def Val.nat? : Val → Option Nat
+  | .nat n => some n
+  | _ => none
+
+/-- The meaning of a linked primitive (`natCalls`) on values: `ar` numbers. -/
+def natN (ar : Nat) (f : List Nat → Nat) : Nat × (List Val → Option Val) :=
+  (ar, fun vs => if vs.length = ar then (vs.mapM Val.nat?).map fun ns => .nat (f ns) else none)
+
 /-- The natively implemented Nat operations: arity and meaning. With `perturb`, `Nat.add` is wrong
 by one (a negative control of the test harness). -/
 def natPrims (perturb : Bool := false) : Name → Option (Nat × (List Val → Option Val))
@@ -44,23 +54,40 @@ def natPrims (perturb : Bool := false) : Name → Option (Nat × (List Val → O
   | ``Nat.mul => some <| nat2 fun a b => .nat (a * b)
   | ``Nat.div => some <| nat2 fun a b => .nat (a / b)
   | ``Nat.mod => some <| nat2 fun a b => .nat (a % b)
-  | ``Nat.pow => some <| nat2 fun a b => .nat (a ^ b)
-  | ``Nat.gcd => some <| nat2 fun a b => .nat (Nat.gcd a b)
   | ``Nat.land => some <| nat2 fun a b => .nat (a &&& b)
   | ``Nat.lor => some <| nat2 fun a b => .nat (a ||| b)
   | ``Nat.xor => some <| nat2 fun a b => .nat (a ^^^ b)
-  | ``Nat.shiftLeft => some <| nat2 fun a b => .nat (a <<< b)
   | ``Nat.shiftRight => some <| nat2 fun a b => .nat (a >>> b)
   | ``Nat.pred => some <| nat1 fun a => .nat (a - 1)
-  | ``Nat.log2 => some <| nat1 fun a => .nat (Nat.log2 a)
   | ``Nat.beq => some <| nat2 fun a b => boolV (a == b)
   | ``Nat.ble => some <| nat2 fun a b => boolV (Nat.ble a b)
   | ``Nat.blt => some <| nat2 fun a b => boolV (Nat.blt a b)
   | ``Nat.decEq => some <| nat2 fun a b => decV (a == b)
   | ``Nat.decLt => some <| nat2 fun a b => decV (decide (a < b))
   | ``Nat.decLe => some <| nat2 fun a b => decV (decide (a ≤ b))
-  | _ => none
+  | g => (natCall? g).map fun e => natN e.ar e.f
 
+theorem natPrims_call : ∀ e ∈ natCalls, natPrims false e.name = some (natN e.ar e.f) := by
+  simp only [natCalls, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  and_intros <;> rfl
+
+/-- `natN` for two arguments. -/
+theorem natN_two (f : List Nat → Nat) : natN 2 f = nat2 fun a b => .nat (f [a, b]) := by
+  unfold natN nat2
+  congr 1
+  funext vs
+  match vs with
+  | [] | [_] | _ :: _ :: _ :: _ => simp
+  | [a, b] => cases a <;> cases b <;> simp [Val.nat?]
+
+/-- `natN` for one argument. -/
+theorem natN_one (f : List Nat → Nat) : natN 1 f = nat1 fun a => .nat (f [a]) := by
+  unfold natN nat1
+  congr 1
+  funext vs
+  match vs with
+  | [] | _ :: _ :: _ => simp
+  | [a] => cases a <;> simp [Val.nat?]
 
 end PureVeir
 
@@ -290,13 +317,53 @@ def arrayPrimsI : Name → Option (Nat × (List IVal → Option IVal))
       | _ => none)
   | _ => none
 
+/-! ### Byte arrays
+
+A `ByteArray` is a structure around an `Array UInt8`. Its value here has the bytes as the fields of the constructor
+`ByteArray.mk`, as numbers. It is not the value `arrI` of an array: the two have different objects. -/
+
+def bytesInfo : CtorInfo := { name := ``ByteArray.mk, cidx := 0, size := 0, usize := 0, ssize := 0 }
+
+/-- The value of the byte array with the bytes `bs`. -/
+def bytesI (bs : List Nat) : IVal := .ctor bytesInfo (bs.map .num) []
+
+/-- The number in a value. -/
+def numOfI? : IVal → Option Nat
+  | .num n => some n
+  | _ => none
+
+/-- The bytes of a byte array. -/
+def bytesOfI? : IVal → Option (List Nat)
+  | .ctor i os _ => if i.name == ``ByteArray.mk then os.mapM numOfI? else none
+  | _ => none
+
+/-- The operations on byte arrays that are primitives, with bytes as numbers, for values that `dec` reads and `enc` makes.
+    A byte that is written is taken modulo `256`. -/
+def bytSem (dec : IVal → Option (List Nat)) (enc : List Nat → IVal) : Name → Option (Nat × (List IVal → Option IVal))
+  | ``ByteArray.size => some (1, fun | [a] => (dec a).map (.num ·.length) | _ => none)
+  | ``ByteArray.get! => some (2, fun | [a, .num i] => (dec a).map (.num <| ·[i]?.getD 0) | _ => none)
+  | ``ByteArray.set! =>
+    some (3, fun | [a, .num i, .num b] => (dec a).map (enc <| ·.set i (b % 256)) | _ => none)
+  | ``ByteArray.push => some (2, fun | [a, .num b] => (dec a).map (enc <| · ++ [b % 256]) | _ => none)
+  | ``ByteArray.emptyWithCapacity => some (1, fun | [.num _] => some (enc []) | _ => none)
+  | ``ByteArray.append =>
+    some (2, fun | [a, b] => (dec a).bind fun x => (dec b).map fun y => enc (x ++ y) | _ => none)
+  | ``ByteArray.extract =>
+    some (3, fun | [a, .num i, .num j] => (dec a).map fun x => enc ((x.drop i).take (j - i)) | _ => none)
+  | ``ByteArray.decEq =>
+    some (2, fun | [a, b] => (dec a).bind fun x => (dec b).map fun y => boolI (x == y) | _ => none)
+  | _ => none
+
+/-- The operations on the values `bytesI`. -/
+def bytePrimsI : Name → Option (Nat × (List IVal → Option IVal)) := bytSem bytesOfI? bytesI
+
 def miscPrimsI : Name → Option (Nat × (List IVal → Option IVal))
   | ``String.decEq => some (2, fun | [.str a, .str b] => some (boolI (a == b)) | _ => none)
   | ``Quot.mk => some (3, fun | [_, _, a] => some a | _ => none)
   | ``Quot.lcInv => some (3, fun | [_, _, q] => some q | _ => none)
   | ``Int.ofNat => some (1, fun | [.num n] => some (intI (.ofNat n)) | _ => none)
   | ``Int.negSucc => some (1, fun | [.num n] => some (intI (.negSucc n)) | _ => none)
-  | _ => none
+  | f => bytePrimsI f
 
 /-- Builtins that Lean v4.36 adds (not in the v4.35 table). `T.ctorIdx` of an inductive type
 with more than one constructor that is not a runtime builtin type is implemented by

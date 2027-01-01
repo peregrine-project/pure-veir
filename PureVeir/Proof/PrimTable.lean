@@ -2,6 +2,7 @@ module
 
 public import PureVeir.Proof.PrimTag
 public import PureVeir.Proof.PrimCall
+public import PureVeir.Proof.PrimShl
 public import PureVeir.Proof.PrimBit
 public import PureVeir.Proof.UIntPassB.Spec64
 public import PureVeir.Proof.FUInt.TableW
@@ -109,10 +110,7 @@ def primLit : Name → Option MFunc
   | ``Nat.div => some (divFn (mangle (nameStr ``Nat.div)) "udiv" "c11" "lean_nat_big_div")
   | ``Nat.mod => some (divFn (mangle (nameStr ``Nat.mod)) "urem" "v9" "lean_nat_big_mod")
   | ``Nat.shiftRight => some (shrFn (mangle (nameStr ``Nat.shiftRight)))
-  | ``Nat.pow => some (callFn (mangle (nameStr ``Nat.pow)) "lean_nat_pow")
-  | ``Nat.shiftLeft => some (callFn (mangle (nameStr ``Nat.shiftLeft)) "lean_nat_shiftl")
-  | ``Nat.gcd => some (callFn (mangle (nameStr ``Nat.gcd)) "lean_nat_gcd")
-  | ``Nat.log2 => some (call1Fn (mangle (nameStr ``Nat.log2)) "lean_nat_log2")
+  | ``Nat.shiftLeft => some (shlFn (mangle (nameStr ``Nat.shiftLeft)))
   | ``Nat.land => some (landFn (mangle (nameStr ``Nat.land)))
   | ``Nat.lor => some (lorFn (mangle (nameStr ``Nat.lor)))
   | ``Nat.xor => some (xorFn (mangle (nameStr ``Nat.xor)))
@@ -142,7 +140,19 @@ def primLit : Name → Option MFunc
   | ``USize.sub => some (uBinFn (mangle (nameStr ``USize.sub)) 64 "sub")
   | ``USize.ofNat => some (ofNat64Fn (mangle (nameStr ``USize.ofNat)) "lean_usize_of_big_nat")
   | ``USize.toNat => some (toNat64Fn (mangle (nameStr ``USize.toNat)) "lean_big_usize_to_nat")
-  | g => primLitU g
+  | g => match natCall? g with
+    | some e => some (linkedFn e)
+    | none => primLitU g
+
+/-- The emitted function of a linked primitive. -/
+theorem primLit_call : ∀ e ∈ natCalls, primLit e.name = some (linkCode e) := by
+  simp only [natCalls, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  and_intros <;> rfl
+
+/-- The signature of a linked primitive. -/
+theorem builtinSig_call : ∀ e ∈ natCalls, builtinSig e.name = some (linkedPs e, .obj) := by
+  simp only [natCalls, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  and_intros <;> rfl
 
 /-- The `USize` builtins: their λpure width is `System.Platform.numBits`. -/
 def usizePrims : List Name := [``USize.mul, ``USize.sub, ``USize.ofNat, ``USize.toNat]
@@ -153,7 +163,12 @@ def usizePrims : List Name := [``USize.mul, ``USize.sub, ``USize.ofNat, ``USize.
 theorem primLit_name {g : Name} {fn : MFunc} (h : primLit g = some fn) :
     fn.name = mangle (nameStr g) := by
   unfold primLit at h
-  split at h <;> (try cases h) <;> first | rfl | exact primLitU_name h
+  split at h <;> try (cases h; rfl)
+  split at h
+  · rename_i he
+    cases h
+    rw [← (natCall?_spec he).2]; rfl
+  · exact primLitU_name h
 
 /-- What the model of a program whose emitted builtins are `ps` assumes of the runtime (the
     trusted base), for the representation `N` of runtime numbers and the runtime's external
@@ -235,10 +250,7 @@ theorem primSpecsN {ps : List Name} (hrt : PlatformSpec ps) :
   · exact ⟨_, _, rfl, rfl, rfl, div_spec⟩
   · exact ⟨_, _, rfl, rfl, rfl, mod_spec⟩
   · exact ⟨_, _, rfl, rfl, rfl, shiftRight_spec⟩
-  · exact ⟨_, _, rfl, rfl, rfl, pow_spec⟩
   · exact ⟨_, _, rfl, rfl, rfl, shiftLeft_spec⟩
-  · exact ⟨_, _, rfl, rfl, rfl, gcd_spec⟩
-  · exact ⟨_, _, rfl, rfl, rfl, log2_spec⟩
   · exact ⟨_, _, rfl, rfl, rfl, land_spec⟩
   · exact ⟨_, _, rfl, rfl, rfl, lor_spec⟩
   · exact ⟨_, _, rfl, rfl, rfl, xor_spec⟩
@@ -268,7 +280,12 @@ theorem primSpecsN {ps : List Name} (hrt : PlatformSpec ps) :
   · exact ⟨_, _, rfl, rfl, rfl, usizeSub_spec (hrt.platform ⟨_, hg, by simp [usizePrims]⟩)⟩
   · exact ⟨_, _, rfl, rfl, rfl, usizeOfNat_spec (hrt.platform ⟨_, hg, by simp [usizePrims]⟩)⟩
   · exact ⟨_, _, rfl, rfl, rfl, usizeToNat_spec (hrt.platform ⟨_, hg, by simp [usizePrims]⟩)⟩
-  · exact primSpecsU hrt g fn hg h
+  · split at h
+    · rename_i he
+      cases h
+      obtain ⟨hm, rfl⟩ := natCall?_spec he
+      exact ⟨_, _, builtinSig_call _ hm, rfl, rfl, linked_spec hm⟩
+    · exact primSpecsU hrt g fn hg h
 
 /-- The emitted function of each builtin of `ps` meets the λpure meaning of the builtin
     (`PrimFnSpec`) at the signature of `builtinSig`, under the platform part of `RuntimeSpec`, in a
@@ -294,14 +311,23 @@ theorem ofMono_res {q : Nat × (List Val → Option Val)} {vs : List IVal} {w : 
   obtain ⟨_, _, v, _, hv⟩ := h
   exact ⟨v, hv⟩
 
-/-- The builtins of `specPrims` have arity at most 2 and return a value of `ofMono?` or a
-    number. -/
+/-- The arity of a linked primitive fits in the arity field of a closure. -/
+theorem natCalls_ar : ∀ e ∈ natCalls, e.ar < 2 ^ 16 := by decide +kernel
+
+/-- The arity of a builtin of `specPrims` fits in the arity field of a closure, and the builtin returns a
+    value of `ofMono?` or a number. -/
 theorem specPrims_res {g : Name} (hg : g ∈ specPrims) :
-    ∃ p : Nat × (List IVal → Option IVal), impurePrims false g = some p ∧ p.1 ≤ 2 ∧
+    ∃ p : Nat × (List IVal → Option IVal), impurePrims false g = some p ∧ p.1 < 2 ^ 16 ∧
       ∀ vs w, p.2 vs = some w → (∃ v, ofMono? v = some w) ∨ ∃ n, w = .num n := by
+  replace hg := List.mem_append.mp hg
+  rcases hg with hg | hg
+  case inr =>
+    obtain ⟨e, he, rfl⟩ := List.mem_map.mp hg
+    refine ⟨_, by rw [impurePrims_call e he, Mono.monoNatPrims, natPrims_call e he]; rfl, natCalls_ar e he,
+      fun vs w h => .inl (ofMono_res h)⟩
   -- one goal per entry of the list, whatever its length
   revert g
-  simp only [specPrims, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  simp only [List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
   and_intros
   all_goals first
     | exact ⟨_, rfl, by decide, fun vs w h => .inl (ofMono_res h)⟩

@@ -4,7 +4,7 @@ import PureVeirTest.SimCasesNonVacuity
 /-!
 # The conditions of the bit form are needed
 
-* `plan_unary` … `plan_struct`: what `bitPlan` answers for the shapes of the task.
+* `plan_unary` … `plan_struct`: what `bitPlan` answers for the shapes of `cases`.
 * `tagForm_ok`, `bitForm_false`: on a scrutinee that is not of the type of the alternatives (a box
   of tag 1, where the alternative of tag 1 has fields) the tag form satisfies a triple that the bit
   form does not. So `objCases_spec` with the bit form in place of the tag form is false, and
@@ -29,7 +29,7 @@ def mkI (k n : Nat) : CtorInfo := { name := `c, cidx := k, size := n, usize := 0
 
 def csOf (l : List (Alt .impure)) : Cases .impure := .mk `U tobj (fv 0) l.toArray
 
-/-! ## The check on the shapes of the task -/
+/-! ## The check on the shapes of `cases` -/
 
 /-- Unary numbers, lists, `Option`: two constructors, one with fields. -/
 theorem plan_unary : bitPlan (csOf [.ctorAlt (mkI 0 0) retC, .ctorAlt (mkI 1 1) badC]) =

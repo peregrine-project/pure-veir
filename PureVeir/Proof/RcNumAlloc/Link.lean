@@ -150,13 +150,14 @@ theorem ownFns_names : ∀ fn ∈ cntFns, ownName fn.name = fn.name := by decide
 theorem ownFns_ty : ∀ fn ∈ cntFns, ownTy (sym fn.name) = some fn.ret := by decide +kernel
 theorem ownFns_noInd : ∀ fn ∈ cntFns, noIndFn (ownFn fn) = true := by decide +kernel
 theorem kernel_own : ∀ n ∈ kernelNames, ownName n = n ∧ n ≠ "pg_num_alloc" ∧ n ≠ "pg_num_free" ∧
-    n ≠ "pg_alloc" ∧ n ≠ "pg_free" := by decide
+    n ≠ "pg_alloc" ∧ n ≠ "pg_free" ∧ n ∉ arrKernels := by decide
+theorem arr_own : ∀ n ∈ arrKernels, ownName n = n ∧ ownTy (sym n) = some (.i 64) := by decide +kernel
 
 /-- **The results of the runtime are typed results of the module, at the new names.** -/
 theorem moduleCnt_own_mask (hT : TOK T) (hN : NumHandlers M) (hR : ownShapesB M T = true) (F : Nat) :
     OwnLe M T (moduleCnt M T F) := by
   obtain ⟨pa, hP⟩ := hT.ptr
-  have hb : OwnLe M T (baseOracleC (objK (moduleKernels M T))) := by
+  have hb : OwnLe M T (baseOracleC (objK (cntKernels M T))) := by
     intro s a m r h
     unfold baseOracleC at h
     split at h
@@ -166,6 +167,16 @@ theorem moduleCnt_own_mask (hT : TOK T) (hN : NumHandlers M) (hR : ownShapesB M 
       refine mask_of ((hN.free a m).trans h) fun t ht => ?_
       rw [show ownTy (sym (ownName "pg_free")) = some .ptr by decide +kernel] at ht
       cases ht; exact pgFree_conf hT h
+    split at h
+    · rename_i hk
+      obtain ⟨n, hn, rfl⟩ := List.mem_map.mp hk
+      obtain ⟨k1, k2⟩ := arr_own n hn
+      obtain ⟨h1, h2⟩ := checkRes_iff.mp (arrK_ok (objK_iff.mp h).1)
+      show maskOracle M T ownTy (ownSym (sym n)) a m = .ok r
+      rw [ownSym_sym, k1]
+      refine mask_of h1 fun t ht => ?_
+      rw [k2] at ht
+      cases ht; exact h2
     · unfold baseOracle at h
       split at h
       · rename_i hs; subst hs
@@ -177,13 +188,13 @@ theorem moduleCnt_own_mask (hT : TOK T) (hN : NumHandlers M) (hR : ownShapesB M 
       · split at h
         · rename_i hk
           obtain ⟨n, hn, rfl⟩ := List.mem_map.mp hk
-          obtain ⟨k1, k2, k3, k4, k5⟩ := kernel_own n hn
-          obtain ⟨h1, h2⟩ := checkRes_iff.mp (objK_iff.mp h).1
+          obtain ⟨k1, k2, k3, k4, k5, k6⟩ := kernel_own n hn
+          obtain ⟨h1, h2⟩ := checkRes_iff.mp (arrK_ok (objK_iff.mp h).1)
           show maskOracle M T ownTy (ownSym (sym n)) a m = .ok r
           rw [ownSym_sym, k1]
           refine mask_of h1 fun t ht => ?_
           rw [ownTy, ite_eq_right (sym_ne k2), ite_eq_right (sym_ne k3), cntTy, ite_eq_right (sym_ne k4),
-            ite_eq_right (sym_ne k5), ite_eq_left hk] at ht
+            ite_eq_right (sym_ne k5), ite_eq_right (not_arr k6), ite_eq_left hk] at ht
           cases ht; exact h2
         · cases h
   have hl : ∀ fn ∈ cntFns, ownSym (sym fn.name) = sym fn.name ∧ ownTy (sym fn.name) = some fn.ret ∧
@@ -192,7 +203,9 @@ theorem moduleCnt_own_mask (hT : TOK T) (hN : NumHandlers M) (hR : ownShapesB M 
       (funcShapedA_sound' (ownFns_noInd fn hf)
         (List.all_eq_true.mp hR (ownFn fn) (List.mem_map_of_mem hf)))⟩
   exact layer_own (F := F) (layer_own (F := F) (layer_own (F := F) (layer_own (F := F)
-    (layer_own (F := F) hb limbFnsC fun fn h => hl fn (by simp [cntFns, h])) midFnsC
+    (recRuntimeC_ind (F := F) (P := fun c => OwnLe M T c)
+      (layer_own (F := F) hb limbFnsC fun fn h => hl fn (by simp [cntFns, h]))
+      (fun _ hc => layer_own (F := F) hc recFnsC fun fn h => hl fn (by simp [cntFns, h])) F) midFnsC
     fun fn h => hl fn (by simp [cntFns, h])) mulFnsC
     fun fn h => hl fn (by simp [cntFns, h])) bigFnsC fun fn h => hl fn (by simp [cntFns, h]))
     glFnsC fun fn h => hl fn (by simp [cntFns, h])

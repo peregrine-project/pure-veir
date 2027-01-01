@@ -1,6 +1,7 @@
 module
 
 public import PureVeir.Proof.EmitReal.Shared
+public import PureVeir.Proof.EmitReal.CArr
 public import PureVeir.Proof.RCView
 public import PureVeir.Proof.RCCode
 public import PureVeir.Proof.EmitReal.Frame
@@ -12,7 +13,7 @@ The owned-only counted heap `CHeap` holds constructor objects (`CObj`) and closu
 array object of Lean's runtime is a third kind of entry, and the cover of `Frame.lean` is derived
 from the counted heap instead of being a hypothesis:
 
-* `CArr m e n`: the counted array object `e` with count `n` (header tag 246, the element words
+* `CArr m e n` (`EmitReal/CArr.lean`): the counted array object `e` with count `n` (header tag 246, the element words
   `e.ws`, its heap object, disjoint from the others);
 * `CHeapX U m G T`: `CHeap` with entries `CObj`, `CClo` (with `m_other = 0`, as the emitter's
   closures and Lean's runtime's) or `CArr`; `cheapX_of_cheap`: the owned-only `CHeap` is one when its
@@ -37,19 +38,6 @@ namespace PureVeir.Proof
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
 /-! ## The entries -/
-
-/-- **A counted array object**: address `e.a`, element words `e.ws`, index `i` and size `s` of
-    its heap object, count `n`. -/
-structure CArr (m : MemoryState) (e : CEnt) (n : Nat) : Prop where
-  ne0 : e.a ≠ 0
-  obj : ObjAt m e.i e.a e.s
-  uniq : ObjUniq m e.i e.a
-  count : BytesVal m e.a 4 n
-  arr : ArrObjAt m e.a e.ws
-  /-- The array object lies inside the heap object `e.i`. -/
-  inside : ∀ cap, WordAt m (e.a + 16) cap → arrDataOff cap ≤ e.s
-  excl : ∀ (j : Nat) (o : MemoryObject), m.objects[j]? = some o → j ≠ e.i → 0 < o.size →
-    o.base.toNat + o.size ≤ e.a ∨ e.a + e.s ≤ o.base.toNat
 
 /-- A counted closure whose `m_other` byte is `0`. -/
 def CCloX (m : MemoryState) (e : CEnt) (n : Nat) : Prop := CClo m e n ∧ BytesVal m (e.a + 6) 1 0

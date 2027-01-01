@@ -93,15 +93,22 @@ theorem CNum.grow (hg : Grow m m') {e : CEnt} {n : Nat} (c : CNum m e n) : CNum 
     fun h => (c.start h).imp fun _ h => h.imp fun _ h => h.imp fun _ h =>
       ⟨h.1, hg.objAt h.2.1, hg.byteVal ho h.2.2.1 (by omega) (by omega), h.2.2.2⟩⟩
 
+/-- An array of either kind when the memory grows. -/
+theorem cSeq_grow (hg : Grow m m') {e : CEnt} {n : Nat} (c : CSeq m e n) : CSeq m' e n :=
+  have hs := c.size
+  c.move (hg.objAt c.obj) (hg.objUniq c.obj c.uniq) (hg.excl c.obj c.excl)
+    (hg.byteVal c.obj c.count (by omega) (by omega)) fun _ _ _ h1 h2 h => hg.byteVal c.obj h (by omega) h2
+
 theorem CAny.grow (hg : Grow m m') {e : CEnt} {n : Nat} (hc : CAny m e n) : CAny m' e n := by
-  rcases hc with c | c | c
+  rcases hc with c | c | c | ⟨h1, c⟩
   · rcases hg.cAny (.inl c) with h | h
     · exact .inl h
     · exact .inr (.inl h)
   · rcases hg.cAny (.inr c) with h | h
     · exact .inl h
     · exact .inr (.inl h)
-  · exact .inr (.inr (c.imp fun _ h => ⟨h.1.grow hg, h.2⟩))
+  · exact .inr (.inr (.inl (c.imp fun _ h => ⟨h.1.grow hg, h.2⟩)))
+  · exact .inr (.inr (.inr ⟨h1, cSeq_grow hg c⟩))
 
 variable [LiveB] [RankM] {X : List Nat} {U G : List CEnt} {T : List Nat}
 

@@ -21,7 +21,7 @@ namespace PureVeir.Proof.RcMain.Live.Reu
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
-variable {T : MTy → TypeAttr} {call : CallOracle} [LiveB]
+variable {T : MTy → TypeAttr} {call : CallOracle} [LiveB] [CntBound]
 
 /-- **`CallSpecCB` from the declaration theorem**: a declaration `f` with code (object parameters,
     distinct, no self tail call) and flags `fl`, compiled to `fn` and called through an oracle that

@@ -14,14 +14,14 @@ declaration `main` whose λpure run at fuel `n` returns `v`:
 (ii) every terminating run of the model is VeIR's run: `interpretSym M` of the symbol of `main`
     returns the same memory and value, and the value realises `v`.
 
-Changes against the design note (section 3.5), and why:
+Differences from the plain formulation of the theorem, and why:
 
-* The design states (i) as a `Refines` of `runMain M L` (VeIR) against `evalDeclRes`, which
+* The plain formulation states (i) as a `Refines` of `runMain M L` (VeIR) against `evalDeclRes`, which
   implies that VeIR's run never reaches UB. VeIR's `interpretBlockCFG` is a `partial_fixpoint`
   whose least element is `ub none`, so a diverging run is UB; (i) for VeIR therefore includes
   the termination of the target, which this file leaves out of scope. (i) is stated for the
   model (`runFuncCFG` per function, fuel `k`), where running out of fuel is `fail`.
-* The design's (ii) (a large enough heap limit gives a related result) is again termination of
+* Its (ii) (a large enough heap limit gives a related result) is again termination of
   the target. What is proved instead is the transfer of every terminating model run to
   `interpretSym` (the link `FuncLinkCFG` relates terminating runs only).
 * `Rv` at the representation `rt` of `main`'s result replaces `Rv m .tobj v rv`, the heap
@@ -37,7 +37,7 @@ open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
 /-- The hypotheses of the main theorem. Each is a property of the program `Pg`, of the module
     (the emitted functions `fns`, VeIR's module environment `M`, the types `T`), or of the start
-    memory; the report pairs each with the check that discharges it. -/
+    memory. -/
 structure MainHyps {vctx : WfIRContext OpCode} (M : ModuleEnv vctx) (T : MTy → TypeAttr)
     (R : RtCtx) (Pg : IProg) (fns : List MFunc) (m₀ : MemoryState) : Prop where
   /-- The VeIR types of the model types. -/

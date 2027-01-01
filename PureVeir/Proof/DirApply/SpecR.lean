@@ -23,7 +23,7 @@ open PureVeir.Proof.Dir
 
 attribute [local instance] rankAny
 
-variable {T : MTy → TypeAttr} {call : CallOracle} {pd : Nat → Nat} [NumM] [LiveB]
+variable {T : MTy → TypeAttr} {call : CallOracle} {pd : Nat → Nat} [NumM] [LiveB] [CntBound]
 
 /-- **The specification of the code of the closures of `f`, on `c` registers**: `CloSpecNC` without the array. -/
 structure CloSpecDC (R : RtCtx) (Pg : IProg) (call : CallOracle) (f : Name) (n c : Nat)
@@ -33,7 +33,7 @@ structure CloSpecDC (R : RtCtx) (Pg : IProg) (call : CallOracle) (f : Name) (n c
     as.length = n →
     (∀ j (h1 : j < vs.length) (h2 : j < as.length), RObj R m₀ vs[j] as[j]) →
     (∀ a ∈ as, a < 2 ^ 64) → CHeap K U m G (as ++ Tx) → CClosed G (as ++ Tx) →
-    total G (as ++ Tx) + (Bf vs + k) < 2 ^ 32 → Pre vs →
+    total G (as ++ Tx) + (Bf vs + k) < CntBound.W → Pre vs →
     OkOrFail (call (R.cloSym f) (dirVals c as).toArray m)
       fun r => ∃ w, (∃ n, callDecl Pg n f vs = .ok w) ∧ IVal.FirstClass w ∧ RetOK R K G Tx m₀ k w r
 
@@ -74,7 +74,7 @@ theorem cloSpecDC_of_callSpecC {R : RtCtx} {Pg : IProg} {f : Name} {n c : Nat} {
 theorem applySpecC_dir {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
-    {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi : Nat)
+    {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (hmx : MaxFails call) (fi : Nat)
     (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
     (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fi + 6) decM args m)
     (hfree : FreeOK call)
@@ -129,7 +129,7 @@ theorem applySpecC_dir {sg8 sg : IntegerType.Signedness}
   have tail : ∀ {G₁ : List CEnt} {D₁ : List Nat} {m₀₁ m₁ : MemoryState} {r : Regs} (fu : Nat),
       CountViewD (U.map CEnt.a) D₁ m₀₁ m₁ → HeapInv m₀₁ → GlobalsOK m₀₁ → Keep G Tx m₀ G₁ m₀₁ → V m₀₁ →
       CHeap K U m₁ G₁ (g.ws ++ x :: Tx) → CClosed G₁ (g.ws ++ x :: Tx) →
-      total G₁ (g.ws ++ x :: Tx) + (Bf (us ++ [vx]) + k) < 2 ^ 32 → DirRegs ar g.a x fp g.ws r →
+      total G₁ (g.ws ++ x :: Tx) + (Bf (us ++ [vx]) + k) < CntBound.W → DirRegs ar g.a x fp g.ws r →
       OkOrFail (runFrom T call (dirBs pd) (fu + 1) (dirBc pd ar).ops.toList (dirBc pd ar).term r m₁)
         fun a => ∃ w, (∃ n, applyVal Pg n (.pap f us) [vx] = .ok w) ∧ IVal.FirstClass w ∧
           RetOK R K G Tx m₀ k w (a.2.popFrame m.depth, #[a.1]) := by
@@ -193,17 +193,16 @@ theorem applySpecC_dir {sg8 sg : IntegerType.Signedness}
     let I : Nat → MemoryState → Prop := fun i m' =>
       CMem U P ((g.ws.take i).reverse ++ g.a :: x :: Tx) g.ws ((g.ws.length - i) + (Bf (us ++ [vx]) + k)) m'
     have hI : ∀ i (h : i < g.ws.length) m', I i m' →
-        ∃ m'' v, call (sym "pg_inc") #[wv g.ws[i]] m' = .ok (m'', #[v]) ∧ I (i + 1) m'' := by
+        OkOrFail (call (sym "pg_inc") #[wv g.ws[i]] m') fun s => (∃ v, s.2 = #[v]) ∧ I (i + 1) s.1 := by
       intro i hi m' h
       have h' : CMem U P ((g.ws.take i).reverse ++ g.a :: x :: Tx) g.ws
           ((g.ws.length - (i + 1) + (Bf (us ++ [vx]) + k)) + 1) m' := by
         have e : g.ws.length - i + (Bf (us ++ [vx]) + k) =
           (g.ws.length - (i + 1) + (Bf (us ++ [vx]) + k)) + 1 := by omega
         rw [← e]; exact h
-      obtain ⟨m'', h2, h3⟩ := CMem.inc hT fi hinc h' (.inr (List.getElem_mem hi)) (hwlt i hi)
-      refine ⟨m'', _, h2, ?_⟩
+      refine (CMem.inc hT hmx fi hinc h' (.inr (List.getElem_mem hi)) (hwlt i hi)).mono fun s hs => ⟨⟨_, hs.1⟩, ?_⟩
       show CMem U P ((g.ws.take (i + 1)).reverse ++ g.a :: x :: Tx) _ _ _
-      rw [take_succ_reverse hi]; exact h3
+      rw [take_succ_reverse hi]; exact hs.2
     have hperm : (g.ws.reverse ++ g.a :: x :: Tx).Perm (g.a :: (g.ws.reverse ++ x :: Tx)) := List.perm_middle
     have hD : ∀ m', I g.ws.length m' → OkOrFail (call (sym "pg_dec") #[wv g.a] m') fun r =>
         r.2 = #[wv g.a] ∧ CMem U P (g.ws.reverse ++ x :: Tx) [] (Bf (us ++ [vx]) + k + 1) r.1 := by
@@ -221,7 +220,7 @@ theorem applySpecC_dir {sg8 sg : IntegerType.Signedness}
       simp only [List.take_zero, List.reverse_nil, List.nil_append]
       omega
     rw [show fu + 2 = (fu + 1) + 1 from rfl]
-    rcases dirBs_run (T := T) hk hlen hI hD hr2 h0 (fu + 1) with ⟨op, hop⟩ | ⟨r3, m3, hr3, hQ, hrun3⟩
+    rcases dirBs_runF (T := T) hk hlen hI hD hr2 h0 (fu + 1) with ⟨op, hop⟩ | ⟨r3, m3, hr3, hQ, hrun3⟩
     · exact .inl ⟨op, hop⟩
     rw [hrun3]
     have hpermB : (g.ws.reverse ++ x :: Tx).Perm (g.ws ++ x :: Tx) :=
@@ -276,6 +275,7 @@ theorem applySpecC_dirProg0 {wo : W} {sg8 sg : IntegerType.Signedness}
     (hbig : ∀ g ∈ Cs, ar g < 8190)
     (hpd : ∀ k, k ≤ pd k) (hclo : ∀ g ∈ Cs, CloSpecD pd R Pg call g (ar g) (Bf g) (Pre g)) :
     ApplySpecC R Pg call' (PapBudget ar Bf) (PapPre Cs ar Pre) := by
+  have hmx : MaxFails call := fun m => by rw [halloc]; exact pgAlloc_max_fail _ rfl
   refine ApplySpecC.of_local fun vc vx hp => ?_
   obtain ⟨g, hg, us, rfl, hlt, hsat⟩ := hp
   have hb := hbig g hg
@@ -294,7 +294,8 @@ theorem applySpecC_dirProg0 {wo : W} {sg8 sg : IntegerType.Signedness}
     unfold CloSpecD at hc
     by_cases hd : ar g ∈ dirAr
     · rw [ite_eq_left hd] at hc
-      exact ⟨cloBudget (Bf g), _, applySpecC_dir hT8 hT hT16 hTp fi hinc hdec hfree happ hd (har g hg) (hPar g hg)
+      exact ⟨cloBudget (Bf g), _, applySpecC_dir hT8 hT hT16 hTp hmx fi hinc hdec hfree happ hd (har g hg)
+          (hPar g hg)
           (hpd _) hc, ⟨us, rfl, hs, hpre⟩, by rw [hle]; simp [cloBudget]⟩
     · rw [ite_eq_right hd, ← hs] at hc
       have h0 : 0 < us.length := by
@@ -302,14 +303,14 @@ theorem applySpecC_dirProg0 {wo : W} {sg8 sg : IntegerType.Signedness}
         · exact absurd (by rw [← hs, h]; decide) hd
         · exact h
       refine ⟨cloBudget (Bf g), fun vc vx => ∃ us', vc = .pap g us' ∧ us'.length = us.length ∧ Pre g (us' ++ [vx]),
-        applySpecC_lit hT hT16 happ ?_ (fun F => applySpecC_cloN hT8 hT hT16 hTp fi hinc hdec hfree (F := F)
+        applySpecC_lit hT hT16 happ ?_ (fun F => applySpecC_cloN hT8 hT hT16 hTp hmx fi hinc hdec hfree (F := F)
           (fun _ _ => rfl) h0 (by omega) (by rw [har g hg, hs]) (by rw [hPar g hg, hs]) hc),
         ⟨us, rfl, rfl, hpre⟩, by rw [hle]; simp [cloBudget]⟩
       rintro vc vx ⟨us', rfl, hl, -⟩
       exact ⟨g, us', rfl, by omega, .inr (by rw [har g hg]; exact hd)⟩
 
 /-- **`pg_apply_1` with calls on registers for the closures of a program, in every world.** -/
-theorem applySpecC_dirProg [NumB] (hal : NumM.al) {wo : W} {sg8 sg : IntegerType.Signedness}
+theorem applySpecC_dirProg [NumB] {wo : W} (hal : wo ≠ none → NumM.al) {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
     {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi : Nat)
@@ -330,7 +331,7 @@ theorem applySpecC_dirProg [NumB] (hal : NumM.al) {wo : W} {sg8 sg : IntegerType
   | none =>
     exact applySpecC_dirProg0 (wo := none) hT8 hT hT16 hTp fi hinc hdec hfree halloc happ har hPar hbig hpd hclo
   | some c =>
-    refine applySpecC_gap hal c (g₀ := runFuncCFG T call F (applyDir pd applyRCLit))
+    refine applySpecC_gap (hal nofun) c (g₀ := runFuncCFG T call F (applyDir pd applyRCLit))
       (applySpecC_dirProg0 (wo := some c) hT8 hT hT16 hTp fi hinc hdec hfree halloc (F := F) (fun _ _ => rfl) har
         hPar hbig hpd hclo) (fun a m => by rw [happ]; simp only [wEnt, ite_true]) ?_
     rintro vc vx ⟨g, -, us, hu, -⟩

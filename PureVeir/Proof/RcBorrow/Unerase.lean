@@ -460,10 +460,7 @@ theorem cost_erase_aux (Q : IProg) (hQ : PrimErase Q) : ∀ n,
 /-! ## For the pass with borrowed parameters -/
 
 theorem primRes_args {f : Name} (hf : f ∈ natPrimsC) {vs : List IVal} {w : IVal}
-    (h : primRes f vs = some w) : ∃ ns : List Nat, vs = ns.map IVal.num := by
-  rcases primRes_shape hf h with ⟨a, b, rfl⟩ | ⟨a, rfl⟩
-  · exact ⟨[a, b], rfl⟩
-  · exact ⟨[a], rfl⟩
+    (h : primRes f vs = some w) : ∃ ns : List Nat, vs = ns.map IVal.num := primRes_shape hf h
 
 theorem eraseVal_num {v : IVal} {n : Nat} (h : eraseVal v = .num n) : v = .num n := by
   cases v <;> simp [eraseVal] at h ⊢; exact h

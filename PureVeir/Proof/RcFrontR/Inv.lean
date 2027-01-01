@@ -26,12 +26,12 @@ attribute [local instance] rankAny
 local instance liveInv : PureVeir.Proof.RcMain.Live.LiveB := ⟨False, 0⟩
 
 export PureVeir.Proof.RcMain.Live.Reu (BorB BorB.Y BorB.G0 BorB.T0 BorB.K0 Acc VarState rv_mem varState_letY
-  varState_let TokVar TokRel listRel_rvA listRel_addrs)
+  varState_let TokVar TokRel TokRel.imp JpR listRel_rvA listRel_addrs)
 
 /-! ## The relation of the variables -/
 
 section
-variable [BorB] {R : RtCtx} [NoKinds R] {O O' V V' : List FVarId} {W W' : List (FVarId × Nat)}
+variable [BorB] {R : RtCtx} [KindsK R] {O O' V V' : List FVarId} {W W' : List (FVarId × Nat)}
   {M m m' m₀ m₀' : MemoryState} {env env' : Compiler.Env} {ρ : IEnv} {regs regs' : Regs} {n : Nat}
 
 /-- **After a run that keeps what `T` holds**, the variables whose addresses `T` holds are related. -/
@@ -52,7 +52,7 @@ theorem _root_.PureVeir.Proof.RcMain.Live.Reu.VarState.keepF [NumM] [LiveB] [Cnt
       · exact .inr h
       · rw [h1] at h; cases h; exact absurd rfl ht
     obtain ⟨a, hxa⟩ := h.addr (hacc.sub hO) h1 hx hfc
-    have hr := RObj_keep hv hh hcl hT H v a (hrc x v hx' hx hfc) (hhe x hx' a hxa)
+    have hr := RObj_keepK hv hh hcl hT H v a (hrc x v hx' hx hfc) (hhe x hx' a hxa)
       (h.robj (hacc.sub hO) hxa hx hfc)
     obtain ⟨q, hq, hrq, hlt⟩ := hxa
     rw [h1] at hq; cases hq
@@ -71,10 +71,10 @@ def VS (R : RtCtx) (M : MemoryState) (O V : List FVarId) (W : List (FVarId × Na
 
 variable {K G G' : List CEnt}
 
-omit [NoKinds R] in
+omit [KindsK R] in
 theorem VS.gl (h : VS R M O V W env ρ regs K G m₀) : GlobalsOK m₀ := GlobalsOK.keep h.2.2.1 h.2.1
 
-omit [NoKinds R] in
+omit [KindsK R] in
 theorem VS.papMem (h : VS R M O V W env ρ regs K G m₀) (Pg : IProg) : PapMem R Pg m₀ :=
   papMem_of_globalsOK h.gl
 
@@ -90,17 +90,17 @@ theorem VS.congr (h : VS R M O V W env ρ regs K G m₀) (he : env'.vars = env.v
     VS R M O V W env' ρ regs K G m₀ :=
   ⟨h.1.congr he, h.2.1, h.2.2.1, h.2.2.2.imp fun _ _ _ ⟨q, h1, h2⟩ => ⟨q, by rw [he]; exact h1, h2⟩⟩
 
-omit [NoKinds R] in
+omit [KindsK R] in
 theorem VS.acc (_ : VS R M O V W env ρ regs K G m₀) {x : FVarId} (hx : x ∈ O ∨ x ∈ V) :
     Acc (O ++ V) env x := .inl (List.mem_append.mpr hx)
 
-omit [NoKinds R] in
+omit [KindsK R] in
 /-- After a decrement. -/
 theorem VS.subOK [NumM] [LiveB] {Tk : List Nat} (h : VS R M O V W env ρ regs K G m₀) (hT : ∀ a ∈ BorB.T0, a ∈ Tk)
     (hs : SubOK Tk G G') : VS R M O V W env ρ regs K G' m₀ :=
   ⟨h.1, h.2.1.subOK hT hs, h.2.2⟩
 
-omit [NoKinds R] in
+omit [KindsK R] in
 /-- A borrowed variable holds an address held by the current references. -/
 theorem VS.heldY {T : List Nat} (h : VS R M O V W env ρ regs K G m₀) (hT : ∀ a ∈ BorB.T0, a ∈ T)
     {y : FVarId} (hy : y ∈ BorB.Y) {a : Nat} (hya : VarAddr env regs y a) : Held G T a :=
@@ -164,7 +164,7 @@ theorem VS.keep [NumM] [LiveB] [CntR R] {X : List Nat} {U : List CEnt} {D Tk T :
   · exact h.heldY hT0 hx hxa
 end
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} [NumM] [LiveB] [BorB]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} [NumM] [LiveB] [BorB] [CntBound]
 
 /-- **The invariant of code under the counted heap**: the owned variables `O` (one reference per
     occurrence) hold the addresses `L`, the accessible borrowed variables `V` the addresses `Bw`, `W` are
@@ -188,7 +188,7 @@ def CntPreE (R : RtCtx) (M : MemoryState) (env : Compiler.Env) (ρ : IEnv) (O V 
   fun bs n regs m => ∃ U, CntPre R M U env ρ O V W Tx B bs n regs m
 
 section
-variable {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv} {O O' V : List FVarId}
+variable {R : RtCtx} [KindsK R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv} {O O' V : List FVarId}
   {W W' : List (FVarId × Nat)} {Tx : List Nat} {B : Nat} {regs regs' : Regs} {m : MemoryState} {n : Nat}
 
 theorem CntInv.mono (h : CntInv R M U env ρ O V W Tx B regs m) (hn : NamesBelow env n)
@@ -239,7 +239,7 @@ end
 
 /-- **The `return` rule under the counted heap**: the only owned variable `x` is returned with its
     reference; no token variable is left. -/
-theorem sim_ret_cnt {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv} {V : List FVarId}
+theorem sim_ret_cnt {R : RtCtx} [KindsK R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv} {V : List FVarId}
     {Tx : List Nat} {B : Nat} {x : FVarId} {q : String} {w : IVal} (hret : ctx.selfRet = .obj)
     (hq : env.vars[x]? = some (q, .obj)) (hx : ρ.find? x = some w) (hfc : IVal.FirstClass w) :
     CTriple ctx T call (genCode env (.return x)) (CntPre R M U env ρ [x] V [] Tx B)
@@ -273,7 +273,7 @@ theorem sim_ret_cnt {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {e
 
 /-- **A declaration with borrowed parameters from a simulation of its body**; the callers' tokens `K` are
     `BorB.K0`. -/
-theorem compileDecl_cnt_of {N : Bool} {R : RtCtx} [NoKinds R] {Pg : IProg}
+theorem compileDecl_cnt_of {N : Bool} {R : RtCtx} [KindsK R] {Pg : IProg}
     {ms ms' : ModState} {d : Decl .impure} {fn : MFunc} {body : Code .impure}
     (hbody : d.value = .code body) {tys : List RTy}
     (htys : d.params.toList.mapM (fun p => rtyOf p.type) = .ok tys) (hobj : ∀ t ∈ tys, t = .obj)
@@ -297,7 +297,7 @@ theorem compileDecl_cnt_of {N : Bool} {R : RtCtx} [NoKinds R] {Pg : IProg}
     (hbor : ∀ a ∈ selF fl as, Held G Tx a) (hG0 : BorB.G0 = G) (hT0 : BorB.T0 = Tx) (hK0 : BorB.K0 = K)
     (hY : ∀ y ∈ BorB.Y, y ∈ declParams d → y ∈ selF fl (declParams d))
     (hch : CHeap K U m G (selT fl as ++ Tx)) (hcl : CClosed G (selT fl as ++ Tx))
-    (hb : total G (selT fl as ++ Tx) + B < 2 ^ 32) (f : Nat) :
+    (hb : total G (selT fl as ++ Tx) + B < CntBound.W) (f : Nat) :
     OkOrFail (runFuncCFG T call f fn
         (as.map fun a => RuntimeValue.addr (.val ⟨UInt64.ofNat a⟩)).toArray m)
       fun r => ∃ w, (∃ kf, evalCode Pg kf (bindParams [] (declParams d) vs) body = .ok w) ∧

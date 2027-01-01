@@ -9,9 +9,8 @@ import all Init.Data.Repr
 # The emitted reset and reuse are the literals for every shape
 
 For every number of fields `n`, mask `M` and tag `t`, the emitters return the literals on which
-`General.lean` proves the counting invariant: `resetMFn_eq` (`resetMFn P n M` is `resetMLitG`),
-`resetFn_eq` (6c8e09c's unmasked `resetFn P n` is `resetMLitG` with the mask `0`) and `reuseFn_eq`
-(`reuseFn P t n false` is `reuseLit t n`). The proofs execute the code generator `GenM`
+`General.lean` proves the counting invariant: `reuseFn_eq` (`reuseFn P t n false` is `reuseLit t n`);
+for the resets see `HeaderM.lean` (`resetGen_eq`). The proofs execute the code generator `GenM`
 symbolically: run lemmas of its primitives, `forIn_run`/`forIn_runL` for the loops over the fields,
 and the folds `rmStep_fold`, `fill_fold`.
 -/
@@ -157,61 +156,6 @@ theorem except_ok_bind {ε α β : Type} (a : α) (f : α → Except ε β) : (E
 
 end prims
 
-/-- **The emitted masked reset is the literal** for every number of fields and every mask. -/
-theorem resetMFn_eq (P : PureVeir.Impure.IProg) (n M : Nat) :
-    resetMFn P n M = .ok (resetMLitG (mangle (nameStr (RCB.resetMName n M))) n M) := by
-  unfold resetMFn runFn
-  simp only [Std.Legacy.Range.forIn_eq_forIn_range', range_size]
-  simp only [ReaderT.run_bind, StateT.run_bind, g_fresh_run, g_emit_run, g_constI_run, g_loadAt0_run,
-    g_storeAt_run _ _ _ _ _ _ _ (show (6 == 0) = false by decide), g_terminate_run, g_startBlock_run,
-    g_boxConst_run, loop_dec_run, loop_inc_run, except_ok_bind]
-  simp only [Nat.reduceAdd, x0_str, v1_str, c2_str, v3_str, rmStep_fold, ← List.range_eq_range']
-  have hb0 : ((boxWord 0 : Nat) : Int) = 1 := by decide
-  have h6 : ((6 : Nat) : Int) = 6 := rfl
-  simp only [Nat.add_assoc, Nat.reduceAdd, Array.empty_append, hb0, h6, pure,
-    Except.pure, except_ok_bind, resetMLitG, Except.ok.injEq, MFunc.mk.injEq, true_and, push3]
-  rfl
-
-theorem loop_dec0_run (ctx : FnCtx) (ms : ModState) (x : String) (ks : List Nat) (st : FnState) :
-    (((forIn ks PUnit.unit fun k (__s : PUnit) => do
-          let w ← loadAt MTy.ptr x (ctorObjOff k)
-          let r ← fresh
-          emit (MOp.call r MTy.ptr "pg_dec" [(w, MTy.ptr)])
-          pure (ForInStep.yield PUnit.unit) : GenM PUnit).run ctx).run st).run ms =
-      .ok ((PUnit.unit, ks.foldl (fun s k => rmStep "pg_dec" false 0 x k s) st), ms) := by
-  refine forIn_run ctx ms _ _ (fun k st => ?_) ks st
-  have h8 : (ctorObjOff k == 0) = false := by simp [ctorObjOff]
-  simp only [rmStep, Nat.zero_testBit, ite_true]
-  simp only [run3, loadAt, at_, h8, fresh, emit]
-  rfl
-
-/-- **6c8e09c's unmasked reset is the literal with the mask `0`** for every number of fields. -/
-theorem resetFn_eq (P : PureVeir.Impure.IProg) (n : Nat) :
-    resetFn P n = .ok (resetMLitG (mangle (nameStr (RCB.resetName n))) n 0) := by
-  unfold resetFn runFn
-  simp only [Std.Legacy.Range.forIn_eq_forIn_range', range_size]
-  simp only [ReaderT.run_bind, StateT.run_bind, g_fresh_run, g_emit_run, g_constI_run, g_loadAt0_run,
-    g_storeAt_run _ _ _ _ _ _ _ (show (6 == 0) = false by decide), g_terminate_run, g_startBlock_run,
-    g_boxConst_run, loop_dec0_run, except_ok_bind]
-  simp only [Nat.reduceAdd, x0_str, v1_str, c2_str, v3_str, rmStep_fold, ← List.range_eq_range']
-  have hb0 : ((boxWord 0 : Nat) : Int) = 1 := by decide
-  have h6 : ((6 : Nat) : Int) = 6 := rfl
-  have hinc0 : ∀ c, rmOps "pg_inc" true 0 (List.range n) c = [] := by
-    intro c
-    generalize List.range n = ks
-    induction ks generalizing c with
-    | nil => rfl
-    | cons k ks ih => simp [rmOps, ih]
-  have hnext0 : ∀ c, rmNext true 0 (List.range n) c = c := by
-    intro c
-    generalize List.range n = ks
-    induction ks generalizing c with
-    | nil => rfl
-    | cons k ks ih => simp [rmNext, ih]
-  simp only [Nat.add_assoc, Nat.reduceAdd, Array.empty_append, hb0, h6, pure,
-    Except.pure, except_ok_bind, resetMLitG, push3, hinc0,
-    hnext0, List.nil_append]
-
 /-! ## The emitted reuse -/
 
 /-- **A loop of the generator over any list.** -/
@@ -333,44 +277,6 @@ theorem reuseFn_eq (P : PureVeir.Impure.IProg) (t n : Nat) :
 section
 open Veir Veir.Data PureVeir.Impure
 variable {T : MTy → TypeAttr} {call : CallOracle}
-
-/-- **The function that `resetMFn` emits, on a unique object**, for every shape and mask. -/
-theorem resetMFn_unique {sg8 sg : IntegerType.Signedness}
-    (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩) {sg16 : IntegerType.Signedness}
-    (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩) {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fd : Nat)
-    (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fd + 6) decFnLit args m)
-    (hfree : ∀ args m, call (sym "pg_free") args m = pgFreeModel args m)
-    {P : IProg} {n M : Nat} {fn : MFunc} (hfn : resetMFn P n M = .ok fn)
-    {U s t : List CEnt} {m : MemoryState} {Tk : List Nat} {g : CEnt}
-    (h : CHeap U m (s ++ g :: t) (g.a :: Tk)) (h1 : refs (s ++ g :: t) (g.a :: Tk) g.a = 1)
-    {tg : Nat} (htg : BytesVal m (g.a + 7) 1 tg) (h245 : tg ≠ 245)
-    (hn : g.ws.length = n) (f : Nat) :
-    OkOrFail (runFuncCFG T call (f + 2) fn #[.addr (.val ⟨UInt64.ofNat g.a⟩)] m)
-      fun r => r.2 = #[.addr (.val ⟨UInt64.ofNat g.a⟩)] ∧ ∃ m₁ G', r.1 = m₁.popFrame m.depth ∧
-        G'.Sublist (s ++ t) ∧ CHeap U m₁ G' (selK g M true (List.range n) ++ Tk) ∧ Token m₁ g := by
-  rw [resetMFn_eq] at hfn
-  cases hfn
-  exact resetMLitG_unique hT8 hT hT16 hTp fd hdec hfree _ n M h h1 htg h245 hn f
-
-/-- **The function that `resetMFn` emits, on a shared object**, for every shape and mask. -/
-theorem resetMFn_shared {sg8 sg : IntegerType.Signedness}
-    (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩) {sg16 : IntegerType.Signedness}
-    (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩) {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi fd : Nat)
-    (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
-    (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fd + 6) decFnLit args m)
-    (hfree : ∀ args m, call (sym "pg_free") args m = pgFreeModel args m)
-    {P : IProg} {n M : Nat} {fn : MFunc} (hfn : resetMFn P n M = .ok fn)
-    {U G : List CEnt} {m : MemoryState} {Tk : List Nat} {g : CEnt}
-    (h : CHeap U m G (g.a :: Tk)) (hg : g ∈ G) (hcl : CClosed G (g.a :: Tk))
-    {tg : Nat} (htg : BytesVal m (g.a + 7) 1 tg) (h245 : tg ≠ 245)
-    (hb : total G (g.a :: Tk) + n < 2 ^ 32) (hn : g.ws.length = n)
-    (h2 : refs G (g.a :: Tk) g.a ≠ 1) (f : Nat) :
-    OkOrFail (runFuncCFG T call (f + 2) fn #[.addr (.val ⟨UInt64.ofNat g.a⟩)] m)
-      fun r => r.2 = #[.addr (.val (ptrAt 1))] ∧ ∃ m₁ G', r.1 = m₁.popFrame m.depth ∧
-        G'.Sublist G ∧ CHeap U m₁ G' (selK g M true (List.range n) ++ Tk) := by
-  rw [resetMFn_eq] at hfn
-  cases hfn
-  exact resetMLitG_shared hT8 hT hT16 hTp fi fd hinc hdec hfree _ n M h hg hcl htg h245 hb hn h2 f
 
 /-- **The function that `reuseFn` emits, on the token of a unique reset**, for every tag below 245
     and every number of fields. -/

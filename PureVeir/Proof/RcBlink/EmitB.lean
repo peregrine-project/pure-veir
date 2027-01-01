@@ -47,8 +47,7 @@ open PureVeir.Proof.RcMain.Live.Bor PureVeir.Proof.Ren
 theorem incFn_eq (P : IProg) : incFn P = .ok incFnLit := by kernel_refl
 theorem decFnN_eq (P : IProg) : decFnN P = .ok decFnNLit := by kernel_refl
 
-theorem inlineDec_name (f : MFunc) : (inlineDec f).name = f.name := by
-  unfold inlineDec; split <;> rfl
+theorem inlineDec_name (f : MFunc) : (inlineDec f).name = f.name := rfl
 
 /-! ## The gate and the emitter -/
 

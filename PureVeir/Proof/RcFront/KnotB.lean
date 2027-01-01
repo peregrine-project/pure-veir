@@ -119,7 +119,7 @@ theorem cloSpecNC_knotB_succ {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvm
 
 /-- **The group lemma**: every declaration of the group satisfies its specification at every level
     of the knot, when `Ax` holds at each level given the specifications at the levels below. -/
-theorem callSpecCB_knot_groupJA (ho : NumM.old = false) (hal : NumM.al)
+theorem callSpecCB_knot_groupJA [NoArr] (ho : NumM.old = false) (hal : NumM.al)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
@@ -148,14 +148,14 @@ theorem callSpecCB_knot_groupJA (ho : NumM.old = false) (hal : NumM.al)
       intro g hg
       obtain ⟨fd, fn, body, tys, ms, ms', fuel, Y, hd, hbody, htys, hobj, hr, hself, hnd, hc, hf, hn1, hn2,
         hn3, hn4, har, hfl, hY, hF⟩ := hK g hg
-      obtain ⟨hi, hde, hfr, hall⟩ := knotB_rt (T := T) (fi := fi) (w := w) ho hal hFB hnb n
+      obtain ⟨hi, hde, hfr, hall⟩ := knotB_rt (T := T) (fi := fi) (w := w) (decMode_new ho) (.inr hal) hFB hnb n
       exact callSpecCB_of_declJ (call := knotB rt w T fi fns n) hT8 hT hT16 hTp fi hi hde hfr hall hd
         hbody htys hobj hr hself hnd hc hN (fun a m => knotB_succ_fn hn1 hn2 hn3 hn4 (hap g hg) hf a m) hfl hY
         (hF _ (ih n (Nat.lt_succ_self n)) (hAx n fun m hm => ih m (by omega)))
 
 /-- **`ApplySpecC` at level `n` of the knot** from the specifications at the levels below, for the closures `Cs` of a
     program, whose parameters are owned. -/
-theorem applySpecC_knotB {gs : List Name} (ho : NumM.old = false) (hal : NumM.al)
+theorem applySpecC_knotB {gs : List Name} [NoArr] (ho : NumM.old = false) (hal : NumM.al)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
@@ -184,7 +184,7 @@ theorem applySpecC_knotB {gs : List Name} (ho : NumM.old = false) (hal : NumM.al
   cases n with
   | zero => exact applySpecC_of_fail fun a m => ⟨none, knotB_zero_fn hs1 hs2 hs3 hs4 a m⟩
   | succ n =>
-    obtain ⟨hi, hde, hfr, hall⟩ := knotB_rt (T := T) (fi := fi) (w := w) ho hal hFB hnb n
+    obtain ⟨hi, hde, hfr, hall⟩ := knotB_rt (T := T) (fi := fi) (w := w) (decMode_new ho) (.inr hal) hFB hnb n
     refine applySpecC_prog hal hT8 hT hT16 hTp fi hi hde hfr hall (F := F)
       (fun a m => knotB_succ_app hfa a m) har hPar hbig fun g hg => ?_
     obtain ⟨h1, h2, h3, h4⟩ := hcs g hg
@@ -199,7 +199,7 @@ theorem applySpecC_knotB {gs : List Name} (ho : NumM.old = false) (hal : NumM.al
 /-- **The knot for a whole program with closures and borrowed parameters**: as the leak-freedom
     `callSpecC_knot_progS`. The declarations `Cs` whose closures the program builds have all
     parameters owned. -/
-theorem callSpecCB_knot_progS (ho : NumM.old = false) (hal : NumM.al)
+theorem callSpecCB_knot_progS [NoArr] (ho : NumM.old = false) (hal : NumM.al)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)

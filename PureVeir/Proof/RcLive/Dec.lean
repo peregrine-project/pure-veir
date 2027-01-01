@@ -64,7 +64,8 @@ variable {T : MTy → TypeAttr} {call : CallOracle} [LiveB]
 
 /-- **The mode of this heap**: the `pg_dec` of `compileProgRC`, no number objects; the clauses on live objects
     under the switch `LiveB.on`. -/
-@[reducible] def liveM : Free.NumM := ⟨true, .none, LiveB.on, False, False, fun _ h => nomatch h⟩
+@[reducible] def liveM : Free.NumM :=
+  ⟨true, .none, LiveB.on, False, False, (fun _ h => nomatch h), false, (fun h => nomatch h)⟩
 
 @[reducible] def liveF : Free.LiveB := ⟨LiveB.b⟩
 
@@ -78,10 +79,11 @@ theorem freeOK_live (h : ∀ args m, call (sym "pg_free") args m = pgFreeModel a
   ⟨fun a m _ => h a m, fun h => nomatch h⟩
 
 theorem cAny_live {e : CEnt} {n : Nat} (h : Free.CAny m e n) : CAny m e n := by
-  rcases h with c | c | ⟨c, -, hc⟩
+  rcases h with c | c | ⟨c, -, hc⟩ | ⟨h, -⟩
   · exact .inl c
   · exact .inr c
   · exact hc.elim
+  · cases h
 
 theorem arrI_cAny {e : CEnt} {n : Nat} (h : CAny m e n) : Free.arrI e = none := by
   rcases h with c | c

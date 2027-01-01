@@ -1,15 +1,15 @@
 module
 
 public import PureVeir.Proof.RcRlink.FrontR
-public import PureVeir.Proof.RcRlink.Flow
+public import PureVeir.Proof.RcRlink.Total
 
 /-!
-# The program theorem with the size check in the gate
+# The program theorem without a premise on the budget
 
-`rcFrontS_start`: `rcFrontR_start` without the hypothesis on the evaluator with sizes. The gate
-`rcCheckT` has the computed check `flowB` of a table in addition, which gives that every run of the
-source is a run of the evaluator with sizes (`rcCheckS`: with the table that `solve` finds). What remains is the run of the λpure program and the bound `budgetS` of its
-references, as in `rcFrontB_start`.
+`rcFrontS_start`: `rcFrontR_start` without the hypothesis on the evaluator with a budget. If the gate `rcCheckR` accepts,
+then every run of the source has a budget (`budget_of_check`): the emitted reset and reuse read the number of fields from
+the header, so nothing must be known of the sizes. What remains is the run of the λpure program. `BudgetS` is the bound on
+the references of the run that developments with another allocator or another `pg_inc` take as a premise.
 -/
 
 @[expose] public section
@@ -20,14 +20,13 @@ open Lean Lean.Compiler.LCNF PureVeir.Impure PureVeir.Compiler Veir Veir.Data Pu
 open PureVeir.Proof.RcMain PureVeir.Proof.RcMain.Live.Bor PureVeir.Proof.RcMain.Live.Reu
 open PureVeir.Proof.Ren PureVeir.Proof.RcLink PureVeir.Proof.RcFront PureVeir.Proof.RcBlink
 
-/-- **The gate with the size check**, for a table `A`. `fc`, `fs`: fuel. -/
-def rcCheckT (fc fs : Nat) (A : Tab) (e : FVarId) (root : Name) (ds : List (Decl .impure)) (X : Cnt) :
-    Bool :=
-  rcCheckR fc e root ds X && flowB A fs (srcD e root ds)
-
-/-- The gate with the table that `solve` finds in at most `rs` rounds. -/
-def rcCheckS (fc fs rs : Nat) (e : FVarId) (root : Name) (ds : List (Decl .impure)) (X : Cnt) : Bool :=
-  rcCheckT fc fs (tabM (solve (progC (srcD e root ds)) fs (srcD e root ds) rs {})) e root ds X
+/-- **Every run of the source has a budget**, if the gate accepts the counted program. -/
+theorem budget_of_check {fc : Nat} {e : FVarId} {root : Name} {ds : List (Decl .impure)} {X : Cnt}
+    (h : rcCheckR fc e root ds X = true) {n : Nat} {v : IVal}
+    (hev : callDecl (progC (srcD e root ds)) n root [] = .ok v) :
+    ∃ b, callDeclS (progC (srcD e root ds)) n root [] = .ok (v, b) := by
+  simp only [rcCheckR, Bool.and_eq_true] at h
+  exact budget_of_run (fwdB_sound h.2) (srcB_sound h.1.1).2.2.2.1 hev
 
 /-- The budget of the evaluator with sizes is below `2^32` in every run. -/
 def BudgetS (e : FVarId) (root : Name) (ds : List (Decl .impure)) : Prop :=
@@ -75,11 +74,8 @@ theorem evalS_mono (P : IProg) : ∀ n m, n ≤ m →
         · rename_i v hv
           split at h
           · rename_i a ha
-            split at h
-            · rename_i hs
-              obtain ⟨b, h2, h⟩ := bind_ok_inv h
-              simp only [hs, ite_true, iC _ _ _ h2, bind, Res.bind]; exact h
-            · cases h
+            obtain ⟨b, h2, h⟩ := bind_ok_inv h
+            simp only [iC _ _ _ h2, bind, Res.bind]; exact h
           · cases h
         · cases h
       | «return» x => simp only [evalCodeS] at h ⊢; exact h
@@ -155,43 +151,40 @@ theorem budgetB_sound {n : Nat} {e : FVarId} {root : Name} {ds : List (Decl .imp
   · cases h
 
 variable {vctx : WfIRContext OpCode} {M : ModuleEnv vctx} {T : MTy → TypeAttr} {e : FVarId}
-  {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc fs : Nat} {A : Tab}
+  {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc : Nat}
 
 /-- **The program theorem of the emitter with reset and reuse, with one gate.** `ds` is a λpure program,
     `root` its main function, `X` the counted program of the passes, `C` the emitter's output, `M` the
     parsed module. If the checks hold and `root` returns the number `k` in λpure (with the full table of
     builtins), then VeIR's run of `root` returns the box of `k` and every heap object that it allocated
     is freed, or the model fails at every fuel and level (`rcFrontR_interp` states when it fails at
-    `lean_nat_overflow_mul`).
-
-    `hcost` bounds the references of the run (the counters are 32-bit words). -/
+    `lean_nat_overflow_mul`). The model also fails where an object gets its `2^32`-th reference. -/
 theorem rcFrontS_interp (hT : TOK T) (hM : RcHandlers M) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hO : rcOutR root X = true) (hP : rcParsedR M T root X C = true) {n₀ k : Nat}
-    (hrun : callDecl (progFull ds) n₀ root [] = .ok (.num k)) (hcost : BudgetS e root ds)
+    (hrun : callDecl (progFull ds) n₀ root [] = .ok (.num k))
     {m : MemoryState} (hinv : HeapInv m) (hgl : GlobalsOK m) (hnla : NLA m) :
     (∃ r, interpretSym M (sym (mangle (nameStr root))) #[] m = .ok r ∧ RunFreed k m r) ∨
     ∀ fi fuel n, ∃ op, @knotRCN (ovfOf M) T fi (fueled (fuel + 4) (tableIR root X)) n
       (sym (mangle (nameStr root))) #[] m = .fail op := by
-  simp only [rcCheckT, Bool.and_eq_true] at h
-  have h1 := h.1
+  have h1 := h
   simp only [rcCheckR, Bool.and_eq_true] at h1
-  obtain ⟨b, hb⟩ := sizes_of_flow h.2 (srcB_sound h1.1.1).2.2.2.1 (callDecl_srcD h1.1.1 hrun)
-  exact rcFrontR_interp hT hM hX h.1 hC hO hP hrun hb (hcost _ _ hb) hinv hgl hnla
+  obtain ⟨b, hb⟩ := budget_of_check h (callDecl_srcD h1.1.1 hrun)
+  exact rcFrontR_interp hT hM hX h hC hO hP hrun hb hinv hgl hnla
 
 /-- **`rcFrontS_interp` from VeIR's start memory**, with the run in the form that a front gives. -/
 theorem rcFrontS_start (hT : TOK T) (hM : RcHandlers M) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hO : rcOutR root X = true) (hP : rcParsedR M T root X C = true) {n₀ k : Nat}
-    (hrun : evalDecl (IProg.ofDeclsP ds) n₀ root = .ok (.num k)) (hcost : BudgetS e root ds)
+    (hrun : evalDecl (IProg.ofDeclsP ds) n₀ root = .ok (.num k))
     (l : Nat) (hb : (MemoryState.ofModule M l).nextBase < 2 ^ 64) :
     (∃ r, interpretSym M (sym (mangle (nameStr root))) #[] (MemoryState.ofModule M l) = .ok r ∧
       RunFreed k (MemoryState.ofModule M l) r) ∨
     ∀ fi fuel n, ∃ op, @knotRCN (ovfOf M) T fi (fueled (fuel + 4) (tableIR root X)) n
       (sym (mangle (nameStr root))) #[] (MemoryState.ofModule M l) = .fail op := by
   have h1 := h
-  simp only [rcCheckT, rcCheckR, Bool.and_eq_true] at h1
-  exact rcFrontS_interp hT hM hX h hC hO hP (callDecl_of_evalR h1.1.1.1 hrun) hcost
+  simp only [rcCheckR, Bool.and_eq_true] at h1
+  exact rcFrontS_interp hT hM hX h hC hO hP (callDecl_of_evalR h1.1.1 hrun)
     (ofModule_ok M l hb).1 (ofModule_ok M l hb).2 (nla_ofModule M l)
 
 end PureVeir.Proof.RcRlink

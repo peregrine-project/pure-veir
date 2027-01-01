@@ -30,7 +30,7 @@ def tableSD (d : Bool) (C : Compiled) (root : Name) (X : Cnt) : List (ByteArray 
   if d && dirOK C then tableRD (padC C) X.dr X.ss (X.Cs root) (X.Bs root) else tableGR root X
 
 variable {vctx : WfIRContext OpCode} {M : ModuleEnv vctx} {T : MTy → TypeAttr} {alc on lp d : Bool}
-  {e : FVarId} {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc fs : Nat} {A : Tab}
+  {e : FVarId} {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc : Nat}
 
 theorem tableSD_fst (C : Compiled) : (tableSD d C root X).map (·.1) = (tableGR root X).map (·.1) := by
   unfold tableSD
@@ -42,7 +42,7 @@ theorem tableSD_fst (C : Compiled) : (tableSD d C root X).map (·.1) = (tableGR 
 theorem dir_linkS (hX : cntOf e root ds K = X) (h : cntGate root X = true) {C : Compiled}
     (hC : emitR e root ds K = .ok C) {P : IProg} {ap : MFunc} (hap : applyFnRC P = .ok ap) :
     (∀ q ∈ tableSD d C root X, inlineDec q.2 ∈ (dirMod d ap inlineDec C).module.funcs) ∧
-      incFnLit ∈ (dirMod d ap inlineDec C).module.funcs ∧ decFnNLit ∈ (dirMod d ap inlineDec C).module.funcs := by
+      incFnLit ∈ (dirMod d ap inlineDec C).module.funcs ∧ decFnI ∈ (dirMod d ap inlineDec C).module.funcs := by
   rw [applyFnRC_eq] at hap
   cases hap
   obtain ⟨⟨-, hl, hinc, hdec⟩, hcl⟩ := emit_linkRC hX h hC
@@ -113,7 +113,7 @@ theorem dir_linkS (hX : cntOf e root ds K = X) (h : cntGate root X = true) {C : 
             Ne.symm (hdis2 _ (List.mem_map.2 ⟨g, hg, rfl⟩) _ (List.mem_cons_of_mem _ hm)))
 
 /-- **The worlds of the functions with reset, reuse and calls on registers end**: `worldsEndS`. -/
-theorem worldsEndSD (hT : TOK T) (hX : cntOf e root ds K = X) (h : rcCheckT fc fs A e root ds X = true) {C : Compiled}
+theorem worldsEndSD (hT : TOK T) (hX : cntOf e root ds K = X) (h : rcCheckR fc e root ds X = true) {C : Compiled}
     (hC : emitR e root ds K = .ok C) (hG : tagsRB X.dr = true) {n₀ k : Nat}
     (hrun : callDecl (progFull ds) n₀ root [] = .ok (.num k)) (hcost : BudgetS e root ds) {lo hi : Nat}
     {m : MemoryState} (hst : ArStart lo hi m) :
@@ -121,12 +121,10 @@ theorem worldsEndSD (hT : TOK T) (hX : cntOf e root ds K = X) (h : rcCheckT fc f
   unfold tableSD
   split
   case isFalse => exact worldsEndS hT hX h hC hG hrun hcost hst
-  simp only [rcCheckT, Bool.and_eq_true] at h
-  have h1 := h.1
+  have h1 := h
   simp only [rcCheckR, Bool.and_eq_true] at h1
-  obtain ⟨b, hb⟩ := sizes_of_flow h.2 (srcB_sound h1.1.1).2.2.2.1 (callDecl_srcD h1.1.1 hrun)
-  obtain ⟨⟨m₁, hrun'⟩, h4⟩ := counted_run h.1 hrun hb
-  have hcost' := Nat.lt_of_le_of_lt h4 (hcost _ _ hb)
+  obtain ⟨b, hb⟩ := budget_of_check h (callDecl_srcD h1.1.1 hrun)
+  obtain ⟨⟨m₁, hrun'⟩, h4⟩ := counted_run h hrun hb
   have G := cntGate_sound h1.1.2
   have hcomp := (emit_linkR hX h1.1.2 hC).1
   have hbig : "pg_free_big" ∉ namesR X.dr X.ss (X.Cs root) (X.Bs root) := fun hm => G.aux _ hm List.mem_cons_self
@@ -148,7 +146,7 @@ theorem worldsEndSD (hT : TOK T) (hX : cntOf e root ds K = X) (h : rcCheckT fc f
           o.live = false := fun l => by
     have := letI : NumB := numB m.objects.size
       rcMainR_num_freedD (w := w) (padC_le C) (mRt_cnt w) (by rw [mRt_free]; exact mFreeBig_ok) hT8 hT32 hT16 hTp fi
-        fuel G.frag hcomp hG hbig G.root_decl G.root_ar hrun' hcost' (modelMem_inv (l := l) hst.inv)
+        fuel G.frag hcomp hG hbig G.root_decl G.root_ar hrun' (modelMem_inv (l := l) hst.inv)
         (modelMem_glob hst.glob) (hd l) n
     rw [hsz] at this
     exact this
@@ -169,7 +167,7 @@ theorem noBigSD (h : cntGate root X = true) (C : Compiled) :
     With `d = false` the statement is that of `rcFrontS_big`. -/
 theorem rcFrontS_big_dir (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
     (hK : KernelRuns (interpretSym M)) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     {P : IProg} {ap : MFunc} (hap : applyFnRC P = .ok ap)
     (hL : loopChk lp (tableSD d C root X) = true) (hO : rcOutL alc on lp (tableSD d C root X) = true)
     (hP : rcParsedL M T alc on lp (tableSD d C root X) (arMod alc on (loopMod lp (dirMod d ap inlineDec C))) = true)
@@ -181,17 +179,17 @@ theorem rcFrontS_big_dir (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M)
     ∀ F fi fuel n, ∃ op, knotAR (numRt M T F) T fi
       (fueled (fuel + 4) (tableLT alc on lp (tableSD d C root X))) n (sym (mangle (nameStr root))) #[] m = .fail op := by
   have h0 := h
-  simp only [rcCheckT, rcCheckR, Bool.and_eq_true] at h0
-  obtain ⟨hfC, hn⟩ := rootR h0.1.1.2
-  obtain ⟨hl, hinc, hdec⟩ := dir_linkS (d := d) hX h0.1.1.2 hC hap
-  exact big_end (j := 4) hT hM hN hR hK (bigChk_loop hO hA (noBigSD h0.1.1.2 C) hfC hn)
+  simp only [rcCheckR, Bool.and_eq_true] at h0
+  obtain ⟨hfC, hn⟩ := rootR h0.1.2
+  obtain ⟨hl, hinc, hdec⟩ := dir_linkS (d := d) hX h0.1.2 hC hap
+  exact big_end (j := 4) hT hM hN hR hK (bigChk_loop hO hA (noBigSD h0.1.2 C) hfC hn)
     (shapedL hl hinc hdec hL hO hP) hlh hst
     (worldsEnd_loop (loopChk_sound hL).1 (worldsEndSD hT hX h hC hG hrun hcost hst)) hm
 
 /-- **`rcFrontS_big_dir` without a premise on the model's run**: `rcFrontS_big_or`. -/
 theorem rcFrontS_big_dir_or (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
     (hK : KernelRuns (interpretSym M)) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     {P : IProg} {ap : MFunc} (hap : applyFnRC P = .ok ap)
     (hL : loopChk lp (tableSD d C root X) = true) (hO : rcOutL alc on lp (tableSD d C root X) = true)
     (hP : rcParsedL M T alc on lp (tableSD d C root X) (arMod alc on (loopMod lp (dirMod d ap inlineDec C))) = true)
@@ -204,10 +202,10 @@ theorem rcFrontS_big_dir_or (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers
     ∀ fi fuel n, ∃ op, @knotWR (numB m.objects.size) mRt T fi (fueled (fuel + 4) (loopT lp (tableSD d C root X))) n none
       (sym (mangle (nameStr root))) #[] (startW m none) = .fail op := by
   have h0 := h
-  simp only [rcCheckT, rcCheckR, Bool.and_eq_true] at h0
-  obtain ⟨hfC, hn⟩ := rootR h0.1.1.2
-  obtain ⟨hl, hinc, hdec⟩ := dir_linkS (d := d) hX h0.1.1.2 hC hap
-  exact big_end_or (j := 4) hT hM hN hR hK (bigChk_loop hO hA (noBigSD h0.1.1.2 C) hfC hn)
+  simp only [rcCheckR, Bool.and_eq_true] at h0
+  obtain ⟨hfC, hn⟩ := rootR h0.1.2
+  obtain ⟨hl, hinc, hdec⟩ := dir_linkS (d := d) hX h0.1.2 hC hap
+  exact big_end_or (j := 4) hT hM hN hR hK (bigChk_loop hO hA (noBigSD h0.1.2 C) hfC hn)
     (shapedL hl hinc hdec hL hO hP) hlh hst
     (worldsEnd_loop (loopChk_sound hL).1 (worldsEndSD hT hX h hC hG hrun hcost hst))
 

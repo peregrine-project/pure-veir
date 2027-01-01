@@ -14,13 +14,19 @@ Ullrich and de Moura's `reset`/`reuse` ("Counting Immutable Beans", IFL 2019, §
   scalar fields), at the first point of each path where `x` is dead, `let w := reset x` is
   inserted if a constructor with `n` object fields follows on that path; the first such
   constructor of each path becomes `reuse w` (`rrS`, Lean's `S`; `rrD`, Lean's `D`).
+* Join points: the token `w` may be a free variable of the body of a join point. A path that can jump to
+  such a join point keeps `w` for the body; a path that cannot may use `w` itself (Lean's `S` leaves the
+  paths after the declaration alone once the body has a reuse). A path that neither uses `w` nor reaches
+  the body releases it: the RC pass inserts the `dec` of the owned variable `w`. A join point that also
+  gets jumps from outside the scope of `w` has no reuse, since `w` would not be bound at its declaration.
+  A body never jumps to its own join point, so there is no loop to treat.
 * Both are lowered to calls of functions of the module: `reset x` is `_rcb_reset.n x` and
   `reuse w in ctor_t ys` is `_rcb_reuse.t.n w ys`, declarations with owned parameters
   (`rrDecls`) whose emitted bodies are replaced (`resetFn`, `reuseFn`):
-  - `_rcb_reset.n(x)`: if `m_rc = 1` (the object is unique), the `n` fields are decremented,
-    `m_other` is set to `0` (a later `pg_dec` of the token frees the memory without touching the
-    fields) and `x` is returned as the token; otherwise `x` is decremented and the token is the
-    box `0`;
+  - `_rcb_reset.n(x)`: if `x` is an object with `m_rc = 1` (it is unique) whose header states `n`
+    fields (`hdrOps`), the fields are decremented, `m_other` is set to `0` (a later `pg_dec` of the
+    token frees the memory without touching the fields) and `x` is returned as the token; otherwise
+    `x` is decremented and the token is the box `0`;
   - `_rcb_reuse.t.n(w, ys)`: if `w` is a box, a new object (`pg_alloc`); otherwise the memory of
     `w` (same byte size); the counted header (`m_rc = 1`, tag `t`, `n` fields) and the fields
     are stored. With `count`, an in-place reuse calls the external `pg_cnt_reuse()`.
@@ -59,19 +65,76 @@ def reuseName (t n : Nat) : Name := .num (.num `_rcb_reuse t) n
 
 def objTy : Expr := .const `obj []
 
-/-- Replace the first constructor with `n` object fields on each path by `reuse w`; whether one
-    was replaced (join-point bodies are not entered). -/
-def rrS (w : FVarId) (n : Nat) : Code .impure → Code .impure × Bool
+/-- The mode of the pass. `d`: no reset, the constructor takes the object itself (`reuseFnD`). `jp`: tokens cross
+    join points; with `jp := false` the pass is the one before that rule: the bodies of join points get no token
+    from outside, and a reset stands behind the join points and in the alternatives. A `Bool` is the mode
+    with this `d` and `jp := true`. -/
+structure RMode where
+  d : Bool
+  jp : Bool := true
+  deriving DecidableEq, Repr
+
+instance : Coe Bool RMode := ⟨fun b => { d := b }⟩
+instance : CoeOut RMode Bool := ⟨RMode.d⟩
+
+/-- Whether code jumps to one of the join points `B`. -/
+def jmpsTo (B : List FVarId) : Code .impure → Bool
+  | .let _ k => jmpsTo B k
+  | .jp d k => jmpsTo B d.value || jmpsTo B k
+  | .jmp j _ => B.contains j
+  | .cases cs => cs.alts.attach.any fun ⟨a, _⟩ => jmpsTo B a.getCode
+  | _ => false
+termination_by c => sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (cases d; simp [FunDecl.value]; omega)
+    | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
+       have := Cases.sizeOf_alts_lt cs; omega)
+
+theorem jmpsTo_nil : ∀ c : Code .impure, jmpsTo [] c = false
+  | .let d k => by rw [jmpsTo]; exact jmpsTo_nil k
+  | .jp d k => by rw [jmpsTo, jmpsTo_nil d.value, jmpsTo_nil k]; rfl
+  | .jmp j _ => by rw [jmpsTo]; rfl
+  | .cases cs => by
+    rw [jmpsTo, Array.any_eq_false']
+    intro a _
+    rw [Bool.not_eq_true]
+    exact jmpsTo_nil a.1.getCode
+  | .return .. | .unreach .. | .uset .. | .sset .. | .inc .. | .dec .. | .oset ..
+  | .setTag .. | .del .. | .fun .. => by rw [jmpsTo] <;> intros <;> contradiction
+termination_by c => sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (cases d; simp [FunDecl.value]; omega)
+    | (have := Array.sizeOf_lt_of_mem a.2; have := Alt.sizeOf_getCode_lt a.1
+       have := Cases.sizeOf_alts_lt cs; omega)
+
+/-- The join points that need the token after the declaration of `j` (`b`: the body of `j` needs it). -/
+def needJ (b : Bool) (j : FVarId) (B : List FVarId) : List FVarId :=
+  if b then j :: B else B.filter (· != j)
+
+/-- Replace the first constructor with `n` object fields on each path by `reuse w`; whether one was replaced.
+    `B`: the join points whose bodies need `w`. A constructor before a possible jump to one of them stays as
+    it is: that path keeps the token for the body. The body of a join point is entered, and it needs `w` if a
+    constructor was replaced in it or if it jumps to a join point of `B`. Without `jr` no body is entered. -/
+def rrS (jr : Bool) (w : FVarId) (n : Nat) (B : List FVarId) : Code .impure → Code .impure × Bool
   | .let d k =>
     match d.value with
     | .ctor ci args _ =>
-      if ci.size == n && ci.usize == 0 && ci.ssize == 0 && ci.cidx < 245 then
+      if ci.size == n && ci.usize == 0 && ci.ssize == 0 && ci.cidx < 245 && !jmpsTo B k then
         (.let { d with value := .fap (reuseName ci.cidx n) (#[.fvar w] ++ args) } k, true)
-      else let r := rrS w n k; (.let d r.1, r.2)
-    | _ => let r := rrS w n k; (.let d r.1, r.2)
-  | .jp d k => let r := rrS w n k; (.jp d r.1, r.2)
+      else let r := rrS jr w n B k; (.let d r.1, r.2)
+    | _ => let r := rrS jr w n B k; (.let d r.1, r.2)
+  | .jp d k =>
+    let b := if jr then rrS jr w n B d.value else (d.value, false)
+    let r := rrS jr w n (needJ (b.2 || jmpsTo B d.value) d.fvarId B) k
+    (.jp (funWith d b.1) r.1, b.2 || r.2)
   | .cases cs =>
-    let rs := cs.alts.attach.map fun ⟨a, _⟩ => (altWith a (rrS w n a.getCode).1, (rrS w n a.getCode).2)
+    let rs := cs.alts.attach.map fun ⟨a, _⟩ => (altWith a (rrS jr w n B a.getCode).1, (rrS jr w n B a.getCode).2)
     (.cases (cs.updateAlts (rs.map (·.1))), rs.any (·.2))
   | c => (c, false)
 termination_by c => sizeOf c
@@ -79,6 +142,7 @@ decreasing_by
   all_goals simp_wf
   all_goals first
     | omega
+    | (cases d; simp [FunDecl.value]; omega)
     | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
        have := Cases.sizeOf_alts_lt cs; omega)
 
@@ -89,11 +153,11 @@ def resetTName (n : Nat) : Name := .num `_rcb_resett n
     reset to a token `let b₁ := ◾; …; let bₙ := ◾; let w := _rcb_resett.n x b₁ … bₙ`; with `rrd`,
     no reset: the first constructor of each path becomes `reuse x` with `x` itself (dead from this
     point; the reuse releases its fields). -/
-def tryReset (chk : Bool) (z : FVarId) (n : Nat) (c : Code .impure) (rrd : Bool := false) :
+def tryReset (chk : Bool) (z : FVarId) (n : Nat) (c : Code .impure) (rrd : RMode := false) :
     Code .impure :=
-  if rrd then (rrS z n c).1 else
+  if rrd.d then (rrS rrd.jp z n [] c).1 else
   let w : FVarId := ⟨.str z.name "rcbw"⟩
-  let (c', found) := rrS w n c
+  let (c', found) := rrS rrd.jp w n [] c
   if found then
     if chk then
       let bs : List FVarId := (List.range n).map fun i => ⟨.num (.str z.name "rcbb") i⟩
@@ -107,36 +171,57 @@ def tryReset (chk : Bool) (z : FVarId) (n : Nat) (c : Code .impure) (rrd : Bool 
       .let { fvarId := w, binderName := `w, type := objTy, value := .fap (resetName n) #[.fvar z] } c'
   else c
 
+/-- Whether a value takes the memory of `z`: a reset or a reuse with first argument `z`. -/
+def takes (z : FVarId) : LetValue .impure → Bool
+  | .fap (.num `_rcb_reset _) args _ => args[0]? == some (.fvar z)
+  | .fap (.num `_rcb_resett _) args _ => args[0]? == some (.fvar z)
+  | .fap (.num (.num `_rcb_reuse _) _) args _ => args[0]? == some (.fvar z)
+  | _ => false
+
 /-- Insert `reset z` at the first point of each path where `z` is dead (`J`: the free variables of
-    the bodies of the join points in scope). -/
-def rrD (chk : Bool) (z : FVarId) (n : Nat) (J : FVarId → List FVarId) (rrd : Bool := false) :
+    the bodies of the join points in scope). A path on which an inner `cases z` has already inserted
+    the reset (or the reuse of `z`) stays as it is: the memory of `z` is taken once. A join point or a
+    `cases` where `z` is dead gets the reset in front of it, so that `rrS` sees the body of the join
+    point; if `z` is free in the body of a join point, its last uses are in that body and on the paths
+    that do not jump to it. Without `rrd.jp` the pass goes past the join point and into the `cases`, and
+    does nothing behind a join point whose body has `z`. -/
+def rrD (chk : Bool) (z : FVarId) (n : Nat) (J : FVarId → List FVarId) (rrd : RMode := false) :
     Code .impure → Code .impure
   | .let d k =>
-    if (letVars d.value).contains z || (fv J k).contains z then .let d (rrD chk z n J rrd k)
+    if takes z d.value then .let d k
+    else if (letVars d.value).contains z || (fv J k).contains z then .let d (rrD chk z n J rrd k)
     else tryReset chk z n (.let d k) rrd
   | .jp d k =>
     let b := (fv J d.value).filter fun x => !(d.params.toList.any (·.fvarId == x))
-    if b.contains z then .jp d k
-    else .jp d (rrD chk z n (fun j => if j == d.fvarId then b else J j) rrd k)
+    let J' : FVarId → List FVarId := fun j => if j == d.fvarId then b else J j
+    if b.contains z then
+      if rrd.jp then .jp (funWith d (rrD chk z n J rrd d.value)) (rrD chk z n J' rrd k) else .jp d k
+    else if !rrd.jp || (fv J' k).contains z then .jp d (rrD chk z n J' rrd k)
+    else tryReset chk z n (.jp d k) rrd
   | .cases cs =>
-    .cases (cs.updateAlts (cs.alts.attach.map fun ⟨a, _⟩ => altWith a (rrD chk z n J rrd a.getCode)))
+    if !rrd.jp || (fv J (.cases cs)).contains z then
+      .cases (cs.updateAlts (cs.alts.attach.map fun ⟨a, _⟩ => altWith a (rrD chk z n J rrd a.getCode)))
+    else tryReset chk z n (.cases cs) rrd
   | c => if (fv J c).contains z then c else tryReset chk z n c rrd
 termination_by c => sizeOf c
 decreasing_by
   all_goals simp_wf
   all_goals first
     | omega
+    | (cases d; simp [FunDecl.value]; omega)
     | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
        have := Cases.sizeOf_alts_lt cs; omega)
 
-/-- The constructor of an alternative with object fields only. -/
+/-- The size of an alternative whose objects have object fields only. The tags from 245 on belong
+    to the objects of the runtime (closures, arrays, strings), which are not reset. -/
 def altObjSize : Alt .impure → Option Nat
-  | .ctorAlt i _ _ => if 0 < i.size && i.usize == 0 && i.ssize == 0 then some i.size else none
+  | .ctorAlt i _ _ =>
+    if 0 < i.size && i.usize == 0 && i.ssize == 0 && decide (i.cidx < 245) then some i.size else none
   | _ => none
 
 /-- Insert reset/reuse in code: at every `cases` on an object variable `isObj`. -/
 def rrCode (chk : Bool) (isObj : FVarId → Bool) (J : FVarId → List FVarId)
-    (rrd : Bool := false) : Code .impure → Code .impure
+    (rrd : RMode := false) : Code .impure → Code .impure
   | .let d k => .let d (rrCode chk isObj J rrd k)
   | .jp d k =>
     let b := (fv J d.value).filter fun x => !(d.params.toList.any (·.fvarId == x))
@@ -162,7 +247,7 @@ decreasing_by
 
 /-- The names of the reset and reuse functions called in code (`(n, none)` for `reset n`,
     `(n, some t)` for `reuse t n`). -/
-partial def rrShapes : Code .impure → List (Nat × Option Nat)
+def rrShapes : Code .impure → List (Nat × Option Nat)
   | .let d k =>
     (match d.value with
      | .fap (.num `_rcb_reset n) _ _ => [(n, none)]
@@ -173,6 +258,14 @@ partial def rrShapes : Code .impure → List (Nat × Option Nat)
   | .cases cs => cs.alts.attach.toList.flatMap fun ⟨a, _⟩ => rrShapes a.getCode
   | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ | .inc _ _ _ _ k _ | .dec _ _ _ _ _ k _ => rrShapes k
   | _ => []
+termination_by c => sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (cases d; simp [FunDecl.value]; omega)
+    | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
+       have := Cases.sizeOf_alts_lt cs; omega)
 
 /-- The declaration of a reset or reuse function: `k` object parameters, body `return x0` (the
     emitted body is replaced). -/
@@ -207,7 +300,7 @@ def tokenCI (n : Nat) : CtorInfo :=
 
 /-- The program with reset/reuse inserted, the declarations of the functions it calls, and the
     shapes used; `chk`: the reset to a token and declarations with constructor bodies. -/
-def rrProg (P : IProg) (roots : List Name) (chk : Bool := false) (rrd : Bool := false) :
+def rrProg (P : IProg) (roots : List Name) (chk : Bool := false) (rrd : RMode := false) :
     IProg × List (Nat × Option Nat) :=
   let fs := reach P roots
   let tr (d : Decl .impure) : Decl .impure :=
@@ -223,7 +316,7 @@ def rrProg (P : IProg) (roots : List Name) (chk : Bool := false) (rrd : Bool := 
   let extra := shapes.map fun
     | (n, none) => if chk then ctorDeclRR (resetTName n) (tokenCI n) n else rrDecl (resetName n) 1
     | (n, some t) =>
-      if chk || rrd then ctorDeclRR (reuseName t n) (reuseCI t n) n
+      if chk || rrd.d then ctorDeclRR (reuseName t n) (reuseCI t n) n
       else rrDecl (reuseName t n) (n + 1)
   let dec2 (f : Name) : Option (Decl .impure) :=
     match dec1 f with
@@ -237,48 +330,74 @@ def rrProg (P : IProg) (roots : List Name) (chk : Bool := false) (rrd : Bool := 
     increments removed. -/
 def resetMName (n M : Nat) : Name := .num (.num `_rcb_resetm n) M
 
-/-- Remove, at the end of the declarations `ds` before `reset x`, the pairs
-    `let z := proj[i] x; inc z 1` (Lean's `eraseProjIncFor`), as long as they follow each other;
-    the mask of the fields whose increment was removed. A field already in the mask stops the scan. -/
-partial def eraseProjInc (x : FVarId) (ds : Array (CodeDecl .impure)) (M : Nat) :
-    Array (CodeDecl .impure) × Array (CodeDecl .impure) × Nat :=
-  if ds.size < 2 then (ds, #[], M) else
-  match ds.back!, ds[ds.size - 2]! with
-  | .inc z 1 _ _ _, .let d =>
+/-- An instruction before the code `k` (`rmCode` collects only the instructions named here). -/
+def attach1 (e : CodeDecl .impure) (k : Code .impure) : Code .impure :=
+  match e with
+  | .let d => .let d k
+  | .jp d => .jp d k
+  | .inc x n cc pp _ => .inc x n cc pp k rfl
+  | .dec x n cc pp o _ => .dec x n cc pp o k rfl
+  | .uset x i y _ => .uset x i y k rfl
+  | .sset x i off y ty _ => .sset x i off y ty k rfl
+  | _ => k
+
+/-- The instructions `ds`, the last one first, before the code `k`. -/
+def attachD : List (CodeDecl .impure) → Code .impure → Code .impure
+  | [], k => k
+  | e :: ds, k => attachD ds (attach1 e k)
+
+/-- Remove, at the end of the declarations `ds` (the last one first) before `reset x` of `n` fields, the
+    pairs `let z := proj[i] x; inc z 1` (Lean's `eraseProjIncFor`), as long as they follow each other;
+    the projections kept and the mask of the fields whose increment was removed. A field already in the
+    mask stops the scan, and so does a field that the reset does not treat (`n ≤ i`). -/
+def eraseProjInc (x : FVarId) (n : Nat) (ds : List (CodeDecl .impure)) (M : Nat) :
+    List (CodeDecl .impure) × List (CodeDecl .impure) × Nat :=
+  match ds with
+  | .inc z 1 _ _ _ :: .let d :: ds₀ =>
     match d.value with
     | .oproj i y _ =>
-      if d.fvarId == z && y == x && !M.testBit i then
-        let (ds', keep, M') := eraseProjInc x ds.pop.pop (M ||| (1 <<< i))
-        (ds', keep.push (.let d), M')
-      else (ds, #[], M)
-    | _ => (ds, #[], M)
-  | _, _ => (ds, #[], M)
+      if d.fvarId == z && y == x && decide (i < n) && !M.testBit i then
+        let (ds', keep, M') := eraseProjInc x n ds₀ (M ||| (1 <<< i))
+        (ds', .let d :: keep, M')
+      else (ds, [], M)
+    | _ => (ds, [], M)
+  | _ => (ds, [], M)
+termination_by ds.length
 
 /-- The masked resets in code: `reset x` after the increments of projections of `x` becomes
-    `_rcb_resetm.n.M x` without those increments. -/
-partial def rmCode (ds : Array (CodeDecl .impure)) : Code .impure → Code .impure
+    `_rcb_resetm.n.M x` without those increments (`ds`: the instructions before the code, the last one
+    first). -/
+def rmCode (ds : List (CodeDecl .impure)) : Code .impure → Code .impure
   | .let d k =>
     match d.value with
     | .fap (.num `_rcb_reset n) args _ =>
       match args.toList with
       | [.fvar x] =>
-        let (ds', keep, M) := eraseProjInc x ds 0
-        if M == 0 then rmCode (ds.push (.let d)) k
-        else attachCodeDecls (ds' ++ keep)
-          (.let { d with value := .fap (resetMName n M) args } (rmCode #[] k))
-      | _ => rmCode (ds.push (.let d)) k
-    | _ => rmCode (ds.push (.let d)) k
-  | .inc x n cc pp k _ => rmCode (ds.push (.inc x n cc pp)) k
-  | .dec x n cc pp o k _ => rmCode (ds.push (.dec x n cc pp o)) k
-  | .jp d k => rmCode (ds.push (.jp (funWith d (rmCode #[] d.value)))) k
+        let (ds', keep, M) := eraseProjInc x n ds 0
+        if M == 0 then rmCode (.let d :: ds) k
+        else attachD (keep ++ ds')
+          (.let { d with value := .fap (resetMName n M) args } (rmCode [] k))
+      | _ => rmCode (.let d :: ds) k
+    | _ => rmCode (.let d :: ds) k
+  | .inc x n cc pp k _ => rmCode (.inc x n cc pp :: ds) k
+  | .dec x n cc pp o k _ => rmCode (.dec x n cc pp o :: ds) k
+  | .jp d k => rmCode (.jp (funWith d (rmCode [] d.value)) :: ds) k
   | .cases cs =>
-    attachCodeDecls ds (.cases (cs.updateAlts (cs.alts.attach.map fun ⟨a, _⟩ => altWith a (rmCode #[] a.getCode))))
-  | .uset x i y k _ => rmCode (ds.push (.uset x i y)) k
-  | .sset x i off y ty k _ => rmCode (ds.push (.sset x i off y ty)) k
-  | c => attachCodeDecls ds c
+    attachD ds (.cases (cs.updateAlts (cs.alts.attach.map fun ⟨a, _⟩ => altWith a (rmCode [] a.getCode))))
+  | .uset x i y k _ => rmCode (.uset x i y :: ds) k
+  | .sset x i off y ty k _ => rmCode (.sset x i off y ty :: ds) k
+  | c => attachD ds c
+termination_by c => sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (cases d; simp [FunDecl.value]; omega)
+    | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
+       have := Cases.sizeOf_alts_lt cs; omega)
 
 /-- The masked resets that code calls. -/
-partial def rmShapes : Code .impure → List (Nat × Nat)
+def rmShapes : Code .impure → List (Nat × Nat)
   | .let d k =>
     (match d.value with
      | .fap (.num (.num `_rcb_resetm n) M) _ _ => [(n, M)]
@@ -287,12 +406,20 @@ partial def rmShapes : Code .impure → List (Nat × Nat)
   | .cases cs => cs.alts.attach.toList.flatMap fun ⟨a, _⟩ => rmShapes a.getCode
   | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ | .inc _ _ _ _ k _ | .dec _ _ _ _ _ k _ => rmShapes k
   | _ => []
+termination_by c => sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (cases d; simp [FunDecl.value]; omega)
+    | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
+       have := Cases.sizeOf_alts_lt cs; omega)
 
 /-- The program after the RC pass with the masked resets, and their shapes. -/
 def rmProg (P : IProg) (fs : List Name) : IProg × List (Nat × Nat) :=
   let tr (d : Decl .impure) : Decl .impure :=
     match d.value with
-    | .code b => { d with value := .code (rmCode #[] b) }
+    | .code b => { d with value := .code (rmCode [] b) }
     | .extern _ => d
   let dec1 (f : Name) : Option (Decl .impure) :=
     (P.decl? f).map fun d => if fs.contains f then tr d else d
@@ -307,46 +434,76 @@ def rmProg (P : IProg) (fs : List Name) : IProg × List (Nat × Nat) :=
     | none => extra.find? (·.name == f)
   ({ P with decl? := dec2 }, shapes)
 
+/-! ## Self tail calls for the loop pass -/
+
+/-- A self tail call `let z := self ys; return z` becomes `let z := self ys; inc z 0; return z`. The
+    `inc` by `0` emits nothing, so the emitted block is the call and the return; `compileDecl` then
+    does not emit its own loop (`hasSelfTail`), and the loop pass (`PureVeir.Compiler.LoopTail`)
+    turns the block into the jump. -/
+def markTail (self : Name) : Code .impure → Code .impure
+  | .let d k =>
+    if (match d.value, k with
+      | .fap f _ _, .return x => f == self && x == d.fvarId
+      | _, _ => false) then .let d (RC.mkInc d.fvarId 0 k)
+    else .let d (markTail self k)
+  | .jp d k => .jp (funWith d (markTail self d.value)) (markTail self k)
+  | .cases cs =>
+    .cases (cs.updateAlts (cs.alts.attach.map fun ⟨a, _⟩ => altWith a (markTail self a.getCode)))
+  | .uset x i y k h => .uset x i y (markTail self k) h
+  | .sset x i off y ty k h => .sset x i off y ty (markTail self k) h
+  | c => c
+termination_by c => sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (cases d; simp [FunDecl.value]; omega)
+    | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
+       have := Cases.sizeOf_alts_lt cs; omega)
+
+/-- `markTail` in a declaration. -/
+def markTailD (d : Decl .impure) : Decl .impure :=
+  match d.value with
+  | .code b => { d with value := .code (markTail d.name b) }
+  | .extern _ => d
+
+/-- `markTail` in every declaration. -/
+def tailProg (P : IProg) : IProg := { P with decl? := fun f => (P.decl? f).map markTailD }
+
 end PureVeir.Compiler.RCB
 
 namespace PureVeir.Compiler
 
 open Lean Lean.Compiler.LCNF PureVeir.Impure
 
-/-- `_rcb_reset.n(x)`: see the module docstring. -/
-def resetFn (P : IProg) (n : Nat) : Except CompileError MFunc := do
-  let g : GenM Unit := do
-    let x ← fresh "x"
-    let rc ← loadAt (.i 32) x 0
-    let one32 ← constI 32 1
-    let u ← fresh; emit (.icmp u 0 (.i 32) rc one32)
-    terminate (.condBr u "uniq" [] "shared" [])
-    startBlock "uniq" []
-    for k in [0:n] do
-      let w ← loadAt .ptr x (ctorObjOff k)
-      let r ← fresh; emit (.call r .ptr "pg_dec" [(w, .ptr)])
-    let z8 ← constI 8 0
-    storeAt z8 (.i 8) x 6
-    terminate (.ret (x, .ptr))
-    startBlock "shared" []
-    let r ← fresh; emit (.call r .ptr "pg_dec" [(x, .ptr)])
-    let b ← boxConst 0
-    terminate (.ret (b, .ptr))
-  let (blocks, _) ← runFn (dummyCtx P (RCB.resetName n)) {} [("x0", .ptr)] g
-  return { name := mangle (nameStr (RCB.resetName n)), params := [.ptr], ret := .ptr, blocks }
+/-- **The check of the header** of the object `x0` before its memory is taken: `k9` is true if the
+    count is `1` and the header states `n` fields. So a program need not show the size of the object:
+    one of another size takes the path of a shared object. -/
+def hdrOps (n : Nat) : List MOp :=
+  [MOp.load "k1" (MTy.i 32) "x0", MOp.const "k2" (MTy.i 32) 1, MOp.icmp "k3" 0 (MTy.i 32) "k1" "k2",
+   MOp.gep "k5" "x0" 6, MOp.load "k6" (MTy.i 8) "k5", MOp.const "k7" (MTy.i 8) (n : Nat),
+   MOp.icmp "k8" 0 (MTy.i 8) "k6" "k7", MOp.binop "k9" "and" (MTy.i 1) "k3" "k8"]
 
-/-- `_rcb_resetm.n.M(x)`: if `m_rc = 1`, the fields outside `M` are decremented (the references of
-    the fields in `M` pass to their projections, whose increments were removed), `m_other := 0`,
-    and `x` is the token; otherwise the fields in `M` are incremented (the removed increments),
-    `x` is decremented, and the token is the box `0` (Lean's `ExpandResetReuse`, fast and slow
-    path). -/
-def resetMFn (P : IProg) (n M : Nat) : Except CompileError MFunc := do
+/-- The reset named `f` of `n` fields with the mask `M`. A box is no object and gives the token box
+    `0`. If `m_rc = 1` and the header states `n` fields (`hdrOps`), the fields outside `M` are
+    decremented (the references of the fields in `M` pass to their projections, whose increments were
+    removed), `m_other := 0`, and `x` is the token; otherwise the fields in `M` are incremented (the
+    removed increments), `x` is decremented, and the token is the box `0` (Lean's `ExpandResetReuse`,
+    fast and slow path). -/
+def resetGen (P : IProg) (f : Name) (n M : Nat) : Except CompileError MFunc := do
   let g : GenM Unit := do
     let x ← fresh "x"
-    let rc ← loadAt (.i 32) x 0
-    let one32 ← constI 32 1
-    let u ← fresh; emit (.icmp u 0 (.i 32) rc one32)
-    terminate (.condBr u "uniq" [] "shared" [])
+    let i ← fresh; emit (.cast i "ptrtoint" .ptr (.i 64) x)
+    let one ← constI 64 1
+    emit (.binop "k10" "and" (.i 64) i one)
+    let isB ← fresh; emit (.icmp isB 0 (.i 64) "k10" one)
+    terminate (.condBr isB "box" [] "chk" [])
+    startBlock "box" []
+    emit (.cast "k11" "inttoptr" (.i 64) .ptr one)
+    terminate (.ret ("k11", .ptr))
+    startBlock "chk" []
+    modify fun s => { s with ops := s.ops ++ (hdrOps n).toArray }
+    terminate (.condBr "k9" "uniq" [] "shared" [])
     startBlock "uniq" []
     for k in [0:n] do
       if !M.testBit k then
@@ -363,8 +520,14 @@ def resetMFn (P : IProg) (n M : Nat) : Except CompileError MFunc := do
     let r ← fresh; emit (.call r .ptr "pg_dec" [(x, .ptr)])
     let b ← boxConst 0
     terminate (.ret (b, .ptr))
-  let (blocks, _) ← runFn (dummyCtx P (RCB.resetMName n M)) {} [("x0", .ptr)] g
-  return { name := mangle (nameStr (RCB.resetMName n M)), params := [.ptr], ret := .ptr, blocks }
+  let (blocks, _) ← runFn (dummyCtx P f) {} [("x0", .ptr)] g
+  return { name := mangle (nameStr f), params := [.ptr], ret := .ptr, blocks }
+
+/-- `_rcb_reset.n(x)`: the reset without a mask. -/
+def resetFn (P : IProg) (n : Nat) : Except CompileError MFunc := resetGen P (RCB.resetName n) n 0
+
+/-- `_rcb_resetm.n.M(x)`: the reset with the mask `M`. -/
+def resetMFn (P : IProg) (n M : Nat) : Except CompileError MFunc := resetGen P (RCB.resetMName n M) n M
 
 /-- `_rcb_reuse.t.n(w, ys)`: see the module docstring. -/
 def reuseFn (P : IProg) (t n : Nat) (count : Bool) : Except CompileError MFunc := do
@@ -485,8 +648,9 @@ def resetFnT (P : IProg) (n : Nat) : Except CompileError MFunc := do
   return { name := mangle (nameStr (RCB.resetTName n)), params := ps.map (·.2), ret := .ptr, blocks }
 
 /-- `_rcb_reuse.t.n(x, y₁, …, yₙ)` that releases the old fields (`rrd`): `resetFnT` for the tag `t`
-    with the new fields `y₁ … yₙ`. On an object of count `1` its `n` fields are decremented and it is
-    refilled in place; on another count `pg_dec(x)` and a new object. -/
+    with the new fields `y₁ … yₙ` and the check of the header (`hdrOps`). An object of count `1` with
+    `n` fields is refilled in place after the decrements of its fields; on any other object `pg_dec(x)`
+    and a new object. -/
 def reuseFnD (P : IProg) (t n : Nat) : Except CompileError MFunc := do
   let bytes := ctorBytes n 0 0
   let g : GenM Unit := do
@@ -503,10 +667,8 @@ def reuseFnD (P : IProg) (t n : Nat) : Except CompileError MFunc := do
     let isB ← fresh; emit (.icmp isB 0 (.i 64) lo one)
     terminate (.condBr isB "fresh" [] "chk" [])
     startBlock "chk" []
-    emit (.load "k1" (.i 32) w)
-    emit (.const "k2" (.i 32) 1)
-    emit (.icmp "k3" 0 (.i 32) "k1" "k2")
-    terminate (.condBr "k3" "inplace" [] "decf" [])
+    modify fun s => { s with ops := s.ops ++ (hdrOps n).toArray }
+    terminate (.condBr "k9" "inplace" [] "decf" [])
     startBlock "inplace" []
     modify fun s => { s with ops := s.ops ++ (decFieldsOps w (List.range n) (4 * n + 10)).toArray }
     fill w
@@ -531,13 +693,16 @@ def cntReuseExtern : MFunc := { name := "pg_cnt_reuse", params := [], ret := .pt
     runtime, in-place reuses counted, no inline fast paths); `chk` (outside the counting build):
     the reset to a token (`resetFnT`) and the reuse with the count check (`reuseFnC`), declared with
     constructor bodies (`ctorDeclRR`), without the masked reset; `rrd` (outside the counting build,
-    without `chk`): no reset, the reuse that releases the old fields (`reuseFnD`); `bitTag` (row
-    the bit-tag development): a `cases` that passes `bitPlan` tests the low bit of the pointer. -/
+    without `chk`): no reset, the reuse that releases the old fields (`reuseFnD`); `rrd.jp := false`:
+    no tokens across join points (the old rule); `bitTag` (for
+    the bit tags): a `cases` that passes `bitPlan` tests the low bit of the pointer;
+    `tail`: self tail calls are left to the loop pass (`tailProg`). -/
 def compileProgRCBR (P : IProg) (roots : List Name) (rr alloc count : Bool) (projB : Bool := true)
-    (mask : Bool := true) (chk : Bool := false) (rrd : Bool := false) (bitTag : Bool := false) :
+    (mask : Bool := true) (chk : Bool := false) (rrd : RCB.RMode := false) (bitTag : Bool := false)
+    (tail : Bool := false) :
     Except CompileError Compiled := do
   let chk := chk && !count
-  let rrd := rrd && !count && !chk
+  let rrd : RCB.RMode := { rrd with d := rrd.d && !count && !chk }
   let (P1, shapes) := if rr then RCB.rrProg P roots chk rrd else (P, [])
   let keep := shapes.map fun
     | (n, none) => if chk then RCB.resetTName n else RCB.resetName n
@@ -545,8 +710,8 @@ def compileProgRCBR (P : IProg) (roots : List Name) (rr alloc count : Bool) (pro
   let S := RCB.inferBorrow P1 (roots ++ keep) projB
   let P2 := RCB.rcProgB P1 S true projB
   let (P3, mshapes) :=
-    if rr && mask && !chk && !rrd then RCB.rmProg P2 (RCB.reach P1 (roots ++ keep)) else (P2, [])
-  let C ← compileProg P3 roots false (bitTag := bitTag)
+    if rr && mask && !chk && !rrd.d then RCB.rmProg P2 (RCB.reach P1 (roots ++ keep)) else (P2, [])
+  let C ← compileProg (if tail then RCB.tailProg P3 else P3) roots false (bitTag := bitTag)
   let m := C.module
   let apply ← applyFnRC P1
   let mut mine : List MFunc := []
@@ -554,7 +719,7 @@ def compileProgRCBR (P : IProg) (roots : List Name) (rr alloc count : Bool) (pro
     match sh with
     | (n, none) => mine := (← if chk then resetFnT P1 n else resetFn P1 n) :: mine
     | (n, some t) =>
-      mine := (← if rrd then reuseFnD P1 t n else if chk then reuseFnC P1 t n
+      mine := (← if rrd.d then reuseFnD P1 t n else if chk then reuseFnC P1 t n
         else reuseFn P1 t n count) :: mine
   for (n, M) in mshapes do
     mine := (← resetMFn P1 n M) :: mine

@@ -45,7 +45,9 @@ structure Keep (G₀ : List CEnt) (T₀ : List Nat) (M : MemoryState) (G : List 
 theorem CAny.idx_obj [NumM] {m : MemoryState} {e : CEnt} {n : Nat} (hc : CAny m e n) :
     ∀ i ∈ idxs e, ∃ a s, ObjAt m i a s := by
   intro i hi
-  rcases hc with c | c | ⟨k, c, -⟩
+  rcases hc with c | c | ⟨k, c, -⟩ | ⟨-, c⟩
+  rotate_left 3
+  · rw [idxs_of_none (cSeq_arrI c), List.mem_singleton] at hi; exact ⟨_, _, hi ▸ c.obj⟩
   · rw [idxs_of_none (cObj_arrI c), List.mem_singleton] at hi; exact ⟨_, _, hi ▸ c.obj⟩
   · rw [idxs_of_none (cClo_arrI c), List.mem_singleton] at hi; exact ⟨_, _, hi ▸ c.obj⟩
   · obtain ⟨j, b, s, d, l, hw, -, hoj, -⟩ := c.arr
@@ -66,7 +68,9 @@ theorem idx_sep [NumM] [LiveB] {X : List Nat} {U G : List CEnt} {m : MemoryState
     obtain ⟨o', ho', hb, hos⟩ := hh.uobj e (hh.sub e he)
     rw [ho] at ho'; cases ho'
     rw [hb, hos]; exact hs.2
-  rcases hh.obj e he with c | c | ⟨k, c, -⟩
+  rcases hh.obj e he with c | c | ⟨k, c, -⟩ | ⟨-, c⟩
+  rotate_left 3
+  · rw [idxs_of_none (cSeq_arrI c), List.mem_singleton] at hi; exact h0 hi
   · rw [idxs_of_none (cObj_arrI c), List.mem_singleton] at hi; exact h0 hi
   · rw [idxs_of_none (cClo_arrI c), List.mem_singleton] at hi; exact h0 hi
   · obtain ⟨j, b, s, d, l, hw, -, ⟨o', ho', -, -, hb, hos, -⟩, -, -, -, hx⟩ := c.arr
@@ -330,5 +334,25 @@ theorem RFields_keep (hv : CountViewD (U.map CEnt.a) D m₀ m) (hh : Free.CHeapX
     exact this
 end
 end
+
+/-- **What the simulation needs of the further kinds of objects**: a held value of the fragment stays related. For a
+    context without further kinds this is `RObj_keep`; the context with arrays has it by `Arr.robj_keepA`. The rules
+    on constructor objects take in addition that the constructor belongs to no further kind (`CtorPlain`). -/
+class KindsK (R : RtCtx) : Prop where
+  keep : ∀ [NumM] [LiveB] {X : List Nat} {G G' U : List CEnt} {T Tk D : List Nat} {m m₀ m₀' : MemoryState},
+    R.nat = cntRep → CountViewD (U.map CEnt.a) D m₀ m → Free.CHeapX X U m G Tk → CClosed G Tk →
+    (∀ a ∈ T, a % 2 = 1 ∨ a ∈ G.map CEnt.a) → Keep G T m₀ G' m₀' →
+    ∀ (v : IVal) (a : Nat), SVal v → Held G T a → RObj R m₀ v a → RObj R m₀' v a
+
+instance {R : RtCtx} [NoKinds R] : KindsK R :=
+  ⟨fun hR hv hh hcl hT H => letI : CntR R := ⟨hR⟩; RObj_keep hv hh hcl hT H⟩
+
+/-- `KindsK.keep` for a context with counted numbers. -/
+theorem RObj_keepK {R : RtCtx} [KindsK R] [CntR R] [NumM] [LiveB] {X : List Nat} {G G' U : List CEnt}
+    {T Tk D : List Nat} {m m₀ m₀' : MemoryState} (hv : CountViewD (U.map CEnt.a) D m₀ m)
+    (hh : Free.CHeapX X U m G Tk) (hcl : CClosed G Tk) (hT : ∀ a ∈ T, a % 2 = 1 ∨ a ∈ G.map CEnt.a)
+    (H : Keep G T m₀ G' m₀') (v : IVal) (a : Nat) (hr : SVal v) (hP : Held G T a) (h : RObj R m₀ v a) :
+    RObj R m₀' v a :=
+  KindsK.keep CntR.nat hv hh hcl hT H v a hr hP h
 
 end PureVeir.Proof.RcMain.Free.Reu

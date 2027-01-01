@@ -3,6 +3,7 @@ module
 public import PureVeir.Proof.Loop.Sim
 public import PureVeir.Proof.RcNumRt.Runtime
 public import PureVeir.Proof.Mpn.Link
+public import PureVeir.Proof.Prim.StubSat
 import all Veir.Interpreter.Memory
 
 /-!
@@ -14,7 +15,10 @@ the result on good arguments and has undefined behaviour elsewhere. It meets the
 meets them keeps the relation with it (`kernel_resp`): the run with calls uses `idealK`, the run with loops the
 kernels of the module.
 
-The value that the multiplication, the shift and the bit operations return is not specified. The runtime binds it to
+The kernels on arrays (`arrCalls`) are known by `KernelSpec` only (`ArrRuns`). Their ideal kernel `idealA` writes the words of
+the result; it exists because the operands and the memory determine the arguments (`Prim/StubSat.lean`).
+
+The value that the multiplication, the shift, the bit operations and the kernels on arrays return is not specified. The runtime binds it to
 the register `kv` and never reads it (`kvFns`), so the registers of the two runs agree but for `kv`.
 
 `cntRuntime_resp`: every function of the runtime keeps the relation.
@@ -133,6 +137,32 @@ def MulP (a : Array RuntimeValue) (m : MemoryState) : Prop :=
 def ShiftP (a : Array RuntimeValue) (m : MemoryState) : Prop :=
   ∃ rp up us sh lo, a = shiftArgs rp up us.length sh ∧ ShiftPre m rp up us sh lo
 
+/-- The operands `a` of the kernel of `A` can be read in `m` as arguments of its domain. -/
+def ArrP (A : ArrCall) (a : Array RuntimeValue) (m : MemoryState) : Prop :=
+  HeapInv m ∧ ∃ dst x vs, Prim.Arr.domOf A x ∧ (Prim.Arr.sigOf A).KernelPre m dst x vs ∧
+    a = ((Prim.Arr.sigOf A).dstArg dst ++ vs).toArray
+
+open Classical in
+/-- **The ideal kernel of a primitive on arrays**: it writes the words of the result. -/
+noncomputable def idealA (A : ArrCall) : Ext := fun a m =>
+  if h : ArrP A a m ∧ ∃ r, Prim.Sat.Good (Prim.Arr.sigOf A) (Prim.Arr.domOf A) (Prim.Arr.funOf A) a m r then
+    .ok h.2.choose else .ub none
+
+/-- The ideal kernels on arrays, by their symbols. -/
+noncomputable def idealArr : CallOracle := fun s =>
+  match arrCalls.find? (fun A => sym A.kernel == s) with
+  | some A => idealA A
+  | none => fun _ _ => .ub none
+
+theorem idealArr_eq {A : ArrCall} (hA : A ∈ arrCalls) : idealArr (sym A.kernel) = idealA A := by
+  have h : ∀ A ∈ arrCalls, arrCalls.find? (fun B => sym B.kernel == sym A.kernel) = some A := by
+    intro A hA
+    simp only [arrCalls, List.mem_singleton] at hA
+    subst hA; simp [arrCalls]
+  unfold idealArr; rw [h A hA]
+
+theorem sigOf_ok : ∀ A ∈ arrCalls, (Prim.Arr.sigOf A).okB = true := by decide
+
 /-- The names of the kernels on two arrays of one length. -/
 def linNames : List String := [addName, subName, andName, iorName, xorName]
 
@@ -141,7 +171,7 @@ noncomputable def idealK : CallOracle := fun s =>
   if s ∈ linNames.map sym then idealExt LinP (kernelOracle s)
   else if s = sym mulName then idealExt MulP (kernelOracle s)
   else if s = sym shiftName then idealExt ShiftP (kernelOracle s)
-  else fun _ _ => .ub none
+  else idealArr s
 
 theorem idealK_lin {n : String} (h : n ∈ linNames) : idealK (sym n) = idealExt LinP (kernelOracle (sym n)) := by
   unfold idealK; rw [ite_eq_left (List.mem_map.2 ⟨n, h, rfl⟩)]
@@ -155,6 +185,19 @@ theorem idealK_mul : idealK (sym mulName) = idealExt MulP (kernelOracle (sym mul
 
 theorem idealK_shift : idealK (sym shiftName) = idealExt ShiftP (kernelOracle (sym shiftName)) := by
   unfold idealK; rw [ite_eq_right (not_lin (by decide)), ite_eq_right (sym_ne (by decide)), ite_eq_left rfl]
+
+theorem idealK_arr {A : ArrCall} (hA : A ∈ arrCalls) : idealK (sym A.kernel) = idealA A := by
+  obtain ⟨h1, h2, h3⟩ := (show ∀ A ∈ arrCalls, A.kernel ∉ linNames ∧ A.kernel ≠ mulName ∧ A.kernel ≠ shiftName by decide) A hA
+  unfold idealK
+  rw [ite_eq_right (not_lin h1), ite_eq_right (sym_ne h2), ite_eq_right (sym_ne h3), idealArr_eq hA]
+
+/-- **The ideal kernels on arrays meet `KernelSpec`.** -/
+theorem idealK_arrRuns : ArrRuns idealK := fun A hA => Prim.StubSig.kernelSpec_guard.mpr fun m hinv _ dst x vs hd hp => by
+  have h : ArrP A ((Prim.Arr.sigOf A).dstArg dst ++ vs).toArray m ∧ ∃ r, Prim.Sat.Good (Prim.Arr.sigOf A)
+      (Prim.Arr.domOf A) (Prim.Arr.funOf A) ((Prim.Arr.sigOf A).dstArg dst ++ vs).toArray m r :=
+    ⟨⟨hinv, dst, x, vs, hd, hp, rfl⟩, Prim.Sat.good_ex (sigOf_ok A hA) _ hinv hp⟩
+  refine .inr ⟨h.2.choose, ?_, h.2.choose_spec dst x vs hd hp rfl⟩
+  rw [idealK_arr hA]; unfold idealA; rw [dite_eq_left h]
 
 /-- **The ideal kernels meet the contracts.** -/
 theorem idealK_runs : KernelRuns idealK := by
@@ -243,8 +286,53 @@ theorem shift_resp {f₁ f₂ : Ext} (h1 : ShiftRun f₁) (h2 : ShiftModel f₂)
       exact .ok ⟨by rw [a1]; rfl, h.writes a2 b2 a3 b3 (by simp [kShl, toWords_length]; omega)⟩
   · unfold idealExt; rw [ite_eq_right hP]; exact .ub
 
+theorem MR.heapHolds (h : MR φ m₁ m₂) {a n : Nat} (hl : HeapHolds m₂ a n) : HeapHolds m₁ a n := by
+  obtain ⟨o', ho', h1, h0, h2, h3, h4⟩ := hl
+  obtain ⟨i, hi⟩ := Array.getElem?_of_mem ho'
+  obtain ⟨o, ho, e1, e2, e3, e4⟩ := h.get_inv hi
+  have hlive : o.live = true := by rw [← e3]; exact h1
+  exact ⟨o, Array.mem_of_getElem? ho, hlive, by rw [e4 hlive] at h0; simpa using h0, by rw [← e1]; exact h2,
+    by rw [← e1, ← e2]; exact h3, by rw [← e1, ← e2]; exact h4⟩
+
+theorem MR.flatAt (h : MR φ m₁ m₂) {a : Nat} {ws : List UInt64} (hw : Prim.FlatAt m₂ a ws) : Prim.FlatAt m₁ a ws :=
+  fun k hk => ⟨(hw k hk).1, h.heapHolds (hw k hk).2.1, fun j hj => by rw [← h.byte]; exact (hw k hk).2.2 j hj⟩
+
+theorem MR.kInsAt (h : MR φ m₁ m₂) {dst len : Nat} : ∀ {is : List Prim.KIn} {vs : List RuntimeValue},
+    Prim.KInsAt m₂ dst len is vs → Prim.KInsAt m₁ dst len is vs
+  | [], [], _ => trivial
+  | .word _ :: _, _ :: _, hk => ⟨hk.1, h.kInsAt hk.2⟩
+  | .buf _ :: _, _ :: _, ⟨⟨a, h1, h2, h3, h4⟩, hk⟩ => ⟨⟨a, h1, h.heapHolds h2, h.flatAt h3, h4⟩, h.kInsAt hk⟩
+  | [], _ :: _, hk => hk.elim
+  | _ :: _, [], hk => hk.elim
+
+theorem MR.kernelPre (h : MR φ m₁ m₂) {S : Prim.StubSig} {dst : Nat} {x : Prim.StubArgs S.args} {vs : List RuntimeValue}
+    (hp : S.KernelPre m₂ dst x vs) : S.KernelPre m₁ dst x vs :=
+  ⟨fun hr => h.heapHolds (hp.1 hr), h.kInsAt hp.2.1, h.flatAt hp.2.2.1, hp.2.2.2⟩
+
+/-- **A kernel on arrays with `KernelSpec` keeps the relation with the ideal one.** -/
+theorem arr_resp {K : CallOracle} (hK : ArrRuns K) {A : ArrCall} (hA : A ∈ arrCalls) :
+    RespK (K (sym A.kernel)) (idealA A) := by
+  intro φ _ a m₁ m₂ h
+  unfold idealA
+  split
+  · rename_i hg
+    have hs := hg.2.choose_spec
+    generalize hg.2.choose = r₂ at hs
+    obtain ⟨⟨hinv, dst, x, vs, hd, hp, rfl⟩, -⟩ := hg
+    obtain ⟨w₂, u₂, e₂, o₂⟩ := hs dst x vs hd hp rfl
+    have hp₁ := h.kernelPre hp
+    rcases Prim.StubSig.kernelSpec_guard.mp (hK A hA) m₁ (h.heapInv hinv) h.nla dst x vs hd hp₁ with
+      ⟨e, he⟩ | ⟨r₁, e₁, w₁, u₁, e₁', o₁⟩
+    · rw [he]; exact .fail
+    rw [e₁]
+    have hl : (Prim.Arr.funOf A x).toList.length = A.res := Vector.length_toList
+    have x₁ := ((Prim.flatAt_iff (by rw [hl]; exact w₁.heapHolds (hp₁.1 rfl))).mp o₁).words
+    have x₂ := ((Prim.flatAt_iff (by rw [hl]; exact w₂.heapHolds (hp.1 rfl))).mp o₂).words
+    exact .ok ⟨by rw [e₁', e₂]; rfl, h.writes w₁ w₂ x₁ x₂ (by rw [Prim.nats_length, hl, Nat.mul_comm]; rfl)⟩
+  · exact .ub
+
 /-- The kernels whose value is not specified. -/
-def weakNames : List String := [mulName, andName, iorName, xorName, shiftName]
+def weakNames : List String := [mulName, andName, iorName, xorName, shiftName] ++ arrKernels
 
 /-- The oracles keep the relation, at `weakNames` without the values returned. -/
 def RespW (c₁ c₂ : CallOracle) : Prop :=
@@ -254,7 +342,7 @@ theorem RespW.of {c₁ c₂ : CallOracle} {s : ByteArray} (h : Resp (c₁ s) (c�
     RespK (c₁ s) (c₂ s) ∧ (s ∉ weakNames.map sym → Resp (c₁ s) (c₂ s)) := ⟨h.weak, fun _ => h⟩
 
 /-- **Kernels that meet the contracts keep the relation with the ideal ones.** -/
-theorem kernel_resp {K : CallOracle} (hK : KernelRuns K) : RespW K idealK := by
+theorem kernel_resp {K : CallOracle} (hK : KernelRuns K) (hA : ArrRuns K) : RespW K idealK := by
   have hM := kernelOracle_models
   have weak : ∀ {n : String}, n ∈ weakNames → RespK (K (sym n)) (idealK (sym n)) →
       RespK (K (sym n)) (idealK (sym n)) ∧ (sym n ∉ weakNames.map sym → Resp (K (sym n)) (idealK (sym n))) :=
@@ -278,9 +366,15 @@ theorem kernel_resp {K : CallOracle} (hK : KernelRuns K) : RespW K idealK := by
   · subst h6; refine weak (by decide) ?_; rw [idealK_lin (by decide)]; exact bit_resp hK.xor hM.xor
   by_cases h7 : s = sym shiftName
   · subst h7; refine weak (by decide) ?_; rw [idealK_shift]; exact shift_resp hK.shift hM.shift
+  by_cases h8 : ∃ A ∈ arrCalls, s = sym A.kernel
+  · obtain ⟨A, hm, rfl⟩ := h8
+    refine weak (List.mem_append_right _ (List.mem_map_of_mem hm)) ?_
+    rw [idealK_arr hm]; exact arr_resp hA hm
   · have e : idealK s = fun _ _ => .ub none := by
       unfold idealK
       rw [ite_eq_right (by simp [linNames, h1, h2, h4, h5, h6]), ite_eq_right h3, ite_eq_right h7]
+      unfold idealArr
+      rw [List.find?_eq_none.mpr fun A hm he => h8 ⟨A, hm, (by simpa using he : sym A.kernel = s).symm⟩]
     refine RespW.of ?_
     rw [e]; exact fun _ _ _ _ _ _ => .ub
 
@@ -471,30 +565,101 @@ theorem layer_resp (F : Nat) (hc : RespW c₁ c₂) : ∀ (fs : List MFunc), (�
       exact ⟨h1.weak, fun _ => h1⟩
     · exact ih
 
-/-- **No function of the runtime reads `kv`.** -/
-theorem kvFns : ∀ f ∈ cntFns, kvFn f = true := by decide +kernel
+section Stubs
+open Prim.Arr
 
-theorem base_resp {K : CallOracle} (hK : KernelRuns K) : RespW (baseOracleC K) (baseOracleC idealK) := by
+theorem kv_rg (q : Prim.Pf) (j : Nat) : ("kv" == Prim.rg q j) = false := beq_eq_false_iff_ne.mpr (rg_ne_kv q j).symm
+
+theorem checkOps_kv : ∀ (as : List (Nat × UInt64)) (i : Nat), (checkOps as i).all kvOp = true
+  | [], _ => rfl
+  | a :: as, i => by
+    have h : weakNames.contains "pg_arr_check" = false := by decide
+    simp only [checkOps, List.all_cons, checkOps_kv as (i + 1), kvOp, kvCall, h, opReads, List.map_cons, List.map_nil,
+      List.contains_cons, List.contains_nil, kv_rg, Bool.or_false, Bool.not_false, Bool.or_true, Bool.and_true]
+
+theorem digOps_kv : ∀ (as : List (Nat × UInt64)) (i : Nat), (digOps as i).all kvOp = true
+  | [], _ => rfl
+  | _ :: as, i => by
+    simp only [digOps, List.all_cons, digOps_kv as (i + 1), kvOp, kvCall, opReads,
+      List.contains_cons, List.contains_nil, kv_rg, Bool.or_false, Bool.not_false, Bool.and_true]
+
+theorem placeOps_kv (A : ArrCall) : (placeOps A).all kvOp = true := by
+  have h : weakNames.contains "pg_limbs_incr" = false := by decide
+  unfold placeOps
+  split
+  · rfl
+  · simp only [List.all_cons, List.all_nil, kvOp, kvCall, h, opReads, List.map_cons, List.map_nil,
+      List.contains_cons, List.contains_nil, kv_rg, Bool.or_false, Bool.not_false, Bool.or_true, Bool.and_true]
+
+theorem kernelArgs_kv (sel : Nat → Prim.WTy → Bool) : ∀ (ts : List Prim.WTy) (i : Nat),
+    ((Prim.kernelArgs sel ts i).map (·.1)).contains "kv" = false
+  | [], _ => rfl
+  | t :: ts, i => by
+    unfold Prim.kernelArgs
+    split <;> simp only [List.map_append, List.map_cons, List.map_nil, List.cons_append, List.nil_append,
+      List.contains_cons, kv_rg, kernelArgs_kv sel ts (i + 1), Bool.or_false]
+
+theorem operands_kv (A : ArrCall) : ((sigOf A).operands.map (·.1)).contains "kv" = false := by
+  unfold Prim.StubSig.operands
+  split <;> split <;> simp only [List.map_append, List.map_cons, List.map_nil, List.cons_append, List.nil_append,
+    List.contains_cons, kv_rg, kernelArgs_kv, Bool.or_false]
+
+/-- **No stub reads `kv`**, for every entry. -/
+theorem stubFn_kv (A : ArrCall) : kvFn (stubFn A) = true := by
+  have h1 : weakNames.contains "pg_alloc" = false := by decide
+  have h2 : weakNames.contains "pg_limbs_nat" = false := by decide
+  have h3 : ("kv" == "kv") = true := by decide
+  simp only [kvFn, stubFn, stEntry, stGo, stNo, goOps, List.all_cons, List.all_nil, List.all_append, checkOps_kv,
+    digOps_kv, placeOps_kv, kvOp, kvCall, h1, h2, h3, opReads, termReads, operands_kv, List.map_cons, List.map_nil,
+    List.nil_append, List.contains_cons, List.contains_nil, kv_rg, Bool.or_false, Bool.not_false, Bool.or_true,
+    Bool.true_or, Bool.and_true]
+
+end Stubs
+
+/-- **No function of the runtime reads `kv`.** -/
+theorem kvFns : ∀ f ∈ cntFns, kvFn f = true := by
+  intro f hf
+  have key : ∀ l : List MFunc, l.all kvFn = true → f ∈ l → kvFn f = true := fun l h => List.all_eq_true.mp h f
+  unfold cntFns bigFnsC at hf
+  simp only [List.mem_append (s := limbFnsC), List.mem_append (s := recFnsC), List.mem_append (s := midFnsC),
+    List.mem_append (s := mulFnsC), List.mem_append (t := glFnsC), List.mem_append (t := arrCalls.map Prim.Arr.stubFn)] at hf
+  rcases hf with h | h | h | h | (h | h) | h
+  · exact key _ (by decide +kernel) h
+  · exact key _ (by decide +kernel) h
+  · exact key _ (by decide +kernel) h
+  · exact key _ (by decide +kernel) h
+  · exact key _ (by decide +kernel) h
+  · obtain ⟨A, -, rfl⟩ := List.mem_map.mp h
+    exact stubFn_kv A
+  · exact key _ (by decide +kernel) h
+
+theorem base_resp {K : CallOracle} (hK : KernelRuns K) (hA : ArrRuns K) :
+    RespW (baseOracleC K) (baseOracleC idealK) := by
   intro s
   unfold baseOracleC
   split
   · exact ⟨pgFreeModel_resp.weak, fun _ => pgFreeModel_resp⟩
+  split
+  · exact kernel_resp hK hA s
   unfold baseOracle
   split
   · exact ⟨pgAlloc_resp.weak, fun _ => pgAlloc_resp⟩
   split
-  · exact kernel_resp hK s
+  · exact kernel_resp hK hA s
   · have h : Resp (fun _ _ => .fail none) (fun _ _ => .fail none) := fun _ _ _ _ _ _ => .fail
     exact ⟨h.weak, fun _ => h⟩
 
 /-- **The runtime over kernels that meet the contracts keeps the relation with the runtime over the ideal
     kernels**, at every symbol but the kernels. -/
-theorem cntRuntime_resp {K : CallOracle} (hK : KernelRuns K) (F : Nat) :
+theorem cntRuntime_resp {K : CallOracle} (hK : KernelRuns K) (hA : ArrRuns K) (F : Nat) :
     RespW (cntRuntime (checkedRun T) T F K) (cntRuntime (checkedRun T) T F idealK) := by
   have hf := kvFns
-  unfold cntRuntime bigRuntimeC lowRuntimeC midRuntimeC limbRuntimeC
-  exact layer_resp F (layer_resp F (layer_resp F (layer_resp F (layer_resp F (base_resp hK) _
-    fun f h => hf f (by simp [cntFns, h])) _ fun f h => hf f (by simp [cntFns, h])) _
+  have hr : ∀ n, RespW (recRuntimeC (checkedRun T) T F K n) (recRuntimeC (checkedRun T) T F idealK n) := fun n => by
+    induction n with
+    | zero => exact layer_resp F (base_resp hK hA) limbFnsC fun f h => hf f (by simp [cntFns, h])
+    | succ n ih => exact layer_resp F ih recFnsC fun f h => hf f (by simp [cntFns, h])
+  unfold cntRuntime bigRuntimeC lowRuntimeC midRuntimeC
+  exact layer_resp F (layer_resp F (layer_resp F (layer_resp F (hr F) _ fun f h => hf f (by simp [cntFns, h])) _
     fun f h => hf f (by simp [cntFns, h])) _ fun f h => hf f (by simp [cntFns, h])) _
     fun f h => hf f (by simp [cntFns, h])
 

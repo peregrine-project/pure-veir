@@ -22,14 +22,14 @@ namespace PureVeir.Proof.RcMain.Free.Reu
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 open PureVeir.Proof.RcBig (enterF)
-open PureVeir.Proof.RcBig.RcMain (primRes_args rvList_nums)
-open PureVeir.Proof.Arena (W padO NumB)
-open PureVeir.Proof.RcMain.Free.Bor (knotB knotB_zero_fn knotB_succ_none knotB_succ_fn knotB_succ_app knotB_rt
-  knotB_cntNames)
+open PureVeir.Proof.RcBig.RcMain (rvList_nums)
+open PureVeir.Proof.Arena (DecC W padO NumB)
+open PureVeir.Proof.RcMain.Free.Bor (DecMode knotB knotB_zero_fn knotB_succ_none knotB_succ_fn knotB_succ_app knotB_rt
+  knotB_cntNames AlW)
 
 attribute [local instance] rankAny
 
-variable {T : MTy → TypeAttr} {call : CallOracle} [NumM] [LiveB]
+variable {T : MTy → TypeAttr} {call : CallOracle} [NumM] [LiveB] [CntBound]
 
 /-- **`CallSpecCB` from the declaration theorem**: a declaration `f` with code (object parameters,
     distinct, no self tail call) and flags `fl`, compiled to `fn` and called through an oracle that
@@ -44,7 +44,7 @@ theorem callSpecCB_of_declJ {wo : W} {sg8 sg : IntegerType.Signedness}
     (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fi + 6) decM args m)
     (hfree : FreeOK call)
     (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a (padO wo m))
-    {N : Bool} {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {ms ms' : ModState} {f : Name}
+    {N : Bool} {R : RtCtx} [KindsK R] [CntR R] {Pg : IProg} {ms ms' : ModState} {f : Name}
     {fd : Decl .impure}
     {fn : MFunc} {body : Code .impure} (hd : Pg.decl? f = some fd) (hbody : fd.value = .code body)
     {tys : List RTy} (htys : fd.params.toList.mapM (fun p => rtyOf p.type) = .ok tys)
@@ -111,7 +111,7 @@ def KnotDeclB (R : RtCtx) (Pg : IProg) (N : Bool)
           (((List.range' k fd.params.size).map (nm "x")).zip tys)) ∅ }
           (bindParams [] (declParams fd) vs) (selT (fl g) (declParams fd)) [] [] [] (Bf g vs) body
 
-variable [NumB] {rt : CallOracle} {w : W}
+variable [NumB] [DecC] {rt : CallOracle} {w : W}
 
 /-- `CloSpecNC` at level `0` of the knot. -/
 theorem cloSpecNC_knotB_zero {fi : Nat} {fns : List (ByteArray × Nat × MFunc)} {R : RtCtx} {Pg : IProg}
@@ -135,12 +135,12 @@ theorem cloSpecNC_knotB_succ {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvm
 
 /-- **The group lemma**: every declaration of the group satisfies its specification at every level
     of the knot, when `Ax` holds at each level given the specifications at the levels below. -/
-theorem callSpecCB_knot_groupJA (ho : NumM.old = false) (hal : NumM.al)
+theorem callSpecCB_knot_groupJA (hdm : DecMode) (hal : AlW w)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
     {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi : Nat)
-    {N : Bool} {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg}
+    {N : Bool} {R : RtCtx} [KindsK R] [CntR R] {Pg : IProg}
     (fns : List (ByteArray × Nat × MFunc)) (gs : List Name)
     (ar : Name → Nat) (fl : Name → List Bool) (Bf : Name → List IVal → Nat)
     (Pre : Name → List IVal → Prop) (Ax : CallOracle → Prop) (hN : N = false)
@@ -164,14 +164,14 @@ theorem callSpecCB_knot_groupJA (ho : NumM.old = false) (hal : NumM.al)
       intro g hg
       obtain ⟨fd, fn, body, tys, ms, ms', fuel, Y, hd, hbody, htys, hobj, hr, hself, hnd, hc, hf, hn1, hn2,
         hn3, hn4, har, hfl, hY, hF⟩ := hK g hg
-      obtain ⟨hi, hde, hfr, hall⟩ := knotB_rt (T := T) (fi := fi) (w := w) ho hal hFB hnb n
+      obtain ⟨hi, hde, hfr, hall⟩ := knotB_rt (T := T) (fi := fi) (w := w) hdm hal hFB hnb n
       exact callSpecCB_of_declJ (call := knotB rt w T fi fns n) hT8 hT hT16 hTp fi hi hde hfr hall hd
         hbody htys hobj hr hself hnd hc hN (fun a m => knotB_succ_fn hn1 hn2 hn3 hn4 (hap g hg) hf a m) hfl hY
         (hF _ (ih n (Nat.lt_succ_self n)) (hAx n fun m hm => ih m (by omega)))
 
 /-- **`ApplySpecC` at level `n` of the knot**, from the specifications of the declarations at the levels below, for
     `applyRCLit` and the companions `cloLitN`. -/
-theorem applySpecC_knotB {gs : List Name} (ho : NumM.old = false) (hal : NumM.al)
+theorem applySpecC_knotB {gs : List Name} (hdm : DecMode) (hal : AlW w)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
@@ -200,8 +200,8 @@ theorem applySpecC_knotB {gs : List Name} (ho : NumM.old = false) (hal : NumM.al
   cases n with
   | zero => exact applySpecC_of_fail fun a m => ⟨none, knotB_zero_fn hs1 hs2 hs3 hs4 a m⟩
   | succ n =>
-    obtain ⟨hi, hde, hfr, hall⟩ := knotB_rt (T := T) (fi := fi) (w := w) ho hal hFB hnb n
-    refine applySpecC_prog hal hT8 hT hT16 hTp fi hi hde hfr hall (F := F)
+    obtain ⟨hi, hde, hfr, hall⟩ := knotB_rt (T := T) (fi := fi) (w := w) hdm hal hFB hnb n
+    refine applySpecC_prog hal.gap hT8 hT hT16 hTp fi hi hde hfr hall (F := F)
       (fun a m => knotB_succ_app hfa a m) har hPar hbig fun g hg => ?_
     obtain ⟨h1, h2, h3, h4⟩ := hcs g hg
     cases n with
@@ -213,12 +213,12 @@ theorem applySpecC_knotB {gs : List Name} (ho : NumM.old = false) (hal : NumM.al
 
 /-- **The knot for a whole program with closures, borrowed parameters, reset and reuse**. The declarations `Cs`
     whose closures the program builds have all parameters owned. -/
-theorem callSpecCB_knot_progS {Ex : CallOracle → Prop} (ho : NumM.old = false) (hal : NumM.al)
+theorem callSpecCB_knot_progS {Ex : CallOracle → Prop} (hdm : DecMode) (hal : AlW w)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
     {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi : Nat)
-    {N : Bool} {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg}
+    {N : Bool} {R : RtCtx} [KindsK R] [CntR R] {Pg : IProg}
     (fns : List (ByteArray × Nat × MFunc)) (gs Cs Bs : List Name)
     (ar : Name → Nat) (fl : Name → List Bool) (Bf : Name → List IVal → Nat)
     (Pre : Name → List IVal → Prop) (hN : N = false)
@@ -240,9 +240,9 @@ theorem callSpecCB_knot_progS {Ex : CallOracle → Prop} (ho : NumM.old = false)
     intro g hg
     obtain ⟨fd, -, -, -, -, -, -, -, hd, -, -, -, -, -, -, -, -, -, -, -, -, har', -⟩ := hK g (hCs g hg)
     simp [IProg.arity?, hd, har']
-  have hA := applySpecC_knotB (rt := rt) (w := w) ho hal hFB hT8 hT hT16 hTp fi fns Cs ar fl Bf Pre hnb hPar hCs hCfl
+  have hA := applySpecC_knotB (rt := rt) (w := w) hdm hal hFB hT8 hT hT16 hTp fi fns Cs ar fl Bf Pre hnb hPar hCs hCfl
     hfa hclo hpos hcs5 hcs har hbig
-  exact callSpecCB_knot_groupJA ho hal hFB hT8 hT hT16 hTp fi fns gs ar fl Bf Pre _ hN hnb hap hK
+  exact callSpecCB_knot_groupJA hdm hal hFB hT8 hT hT16 hTp fi fns gs ar fl Bf Pre _ hN hnb hap hK
     fun n h => ⟨hA n h, hprim n, hEx n⟩
 
 /-- **The builtins at every level of the knot**, beside the tokens. -/
@@ -271,19 +271,16 @@ theorem primSpecC_knotB {fi : Nat} {fns : List (ByteArray × Nat × MFunc)} {R :
   | zero => exact .inl ⟨none, knotB_zero_fn h1 h2 h3 h4 _ m⟩
   | succ n =>
     rw [knotB_succ_fn h1 h2 h3 h4 hsa (hfn fn hl)]
-    obtain ⟨ns, rfl, rfl⟩ := primRes_args hf hs.2.2 hres
-    obtain ⟨hnum, hmv⟩ := rvList_nums hrl
-    rw [hR] at hnum hmv
-    have hnum' : ∀ x : Pointer, .addr (.val x) ∈ args → ∃ a, NatObj cntRep m₀ x.address.toNat a := fun x hx => by
-      obtain ⟨p, a, e, h⟩ := hnum _ hx
-      cases e; exact ⟨a, h⟩
+    obtain ⟨ns, rfl⟩ := primRes_shape hf hres
+    obtain ⟨hnum', hmv⟩ := rvList_nums hrl
+    rw [hR] at hnum' hmv
     have hG : ∀ x : Nat, (x % 2 = 1 ∨ x ∈ Tk ++ G.flatMap CEnt.ws) → x % 2 = 1 ∨ x ∈ G.map CEnt.a :=
       fun x hx => hx.elim .inl (hcl x)
     have hrl' := hmv m fun p a hp h => hch.toCHeapX.natObj hv (hG _ (href p hp)) h
     refine (hspec _ (hR ▸ hC.of_failOr fun s hs a m => knotB_cntNames hrt n hs a m) fuel m _ _ v
       (hv.heapInv hinv) hrl' (fun x hx => by
         obtain ⟨a, ha⟩ := hnum' x hx
-        exact hch.toCHeapX.numArg hcl hv hbd (href x hx) ha) (fun x y hx hy => by
+        exact hch.toCHeapX.numArg hcl hv (inc := False) (fun h => h.elim) (href x hx) ha) (fun x y hx hy => by
         by_cases hxy : x = y
         · exact .inr (.inr (.inl hxy))
         · obtain ⟨a, ha⟩ := hnum' x hx
@@ -302,7 +299,7 @@ theorem primSpecC_knotB {fi : Nat} {fns : List (ByteArray × Nat × MFunc)} {R :
         have hrv' : NatObj cntRep m' x.address.toNat c := by
           rw [← hR]; simpa only [Rv, RObj] using hrv
         obtain ⟨U', D', m₀', G', hv', hinv₀', hext, hch', hcl', htot, hGG, hn'⟩ :=
-          hchE.rtResult hcl hvE hinv (hbd rfl) hcm hr2 hrv' fun y hy => by
+          hchE.rtResult hcl hvE hinv hcm hr2 hrv' fun y hy => by
             have hy' : .addr (.val y) ∈ args := by simpa using hy
             exact ⟨href y hy', hnum' y hy'⟩
         refine ⟨U', D', m₀'.popFrame m.depth, G', _, hr2, by rw [hr1]; exact hv'.popFrame _,

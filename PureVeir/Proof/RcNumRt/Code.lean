@@ -1,6 +1,8 @@
 module
 
 public import PureVeir.Proof.Mpn.Runtime
+public import PureVeir.Proof.Mpn.MulPick
+public import PureVeir.Proof.Mpn.FftFns
 public import PureVeir.Compiler.EmitRC
 import all Veir.Interpreter.Memory
 
@@ -22,10 +24,12 @@ of the two runtimes.
   increment the count of `a`.
 * `shiftrFnC`: moves its result to the start of its array. `gcdFnC`: owns both numbers of its loop and drops each
   dividend.
-* `addFn`, `shiftlFn`, `landFn`, `lorFn`, `xorFn`, `log2Fn`, `limbsMulFn`, the comparisons, the functions on limb
+* `limbsMulFnK karaCut fftCut`, `recFnsC`: the product of two arrays, by the kernel, by Karatsuba's method, or by transforms modulo
+  three primes.
+* `addFn`, `shiftlFn`, `landFn`, `lorFn`, `xorFn`, `log2Fn`, the comparisons, the functions on limb
   arrays: the code of `Proof/Mpn`, over the new `pg_limbs_nat`.
 
-`cntRuntime W T F K` is the runtime, over the kernels of `K`, `pg_alloc` and `pg_free`.
+The lists of the functions and the runtime `cntRuntime W T F K` are in `RcNumRt/Fns.lean`.
 -/
 
 @[expose] public section
@@ -129,11 +133,17 @@ def ovfMulFnC : MFunc :=
 
 /-! ## Division -/
 
-/-- The remainder `a` is a borrowed argument: its count is incremented. -/
+/-- The remainder `a` is a borrowed argument: its count is incremented. A new count of `0` is the `2^32`-th reference:
+    the run stops as in `pg_inc` (`incFn`). -/
 def dmInc : MBlock :=
   { label := "inc", args := [],
     ops := #[.load "rc" (.i 32) "a", .const "i1" (.i 32) 1, .binop "rc1" "add" (.i 32) "rc" "i1",
-      .store "rc1" (.i 32) "a"],
+      .store "rc1" (.i 32) "a", .const "wz" (.i 32) 0, .icmp "ww" 0 (.i 32) "rc1" "wz"],
+    term := .condBr "ww" "ovf" [] "same" [] }
+/-- The request of `2^64 - 1` bytes, which `pg_alloc` refuses. -/
+def dmOvf : MBlock :=
+  { label := "ovf", args := [],
+    ops := #[.const "wmx" (.i 64) 18446744073709551615, .call "wpv" .ptr "pg_alloc" [("wmx", .i 64)]],
     term := .br "same" [] }
 def dmSame : MBlock := { label := "same", args := [], ops := #[], term := .ret ("a", .ptr) }
 
@@ -167,7 +177,7 @@ def dmBitsC : MBlock :=
 /-- The blocks that only the remainder has. -/
 def dmRemC : Bool → List MBlock
   | true => []
-  | false => [dmWholeC, dmBitsC, dmInc, dmSame]
+  | false => [dmWholeC, dmBitsC, dmInc, dmOvf, dmSame]
 
 /-- The quotient (`w = true`) or the remainder of `a` by `b`. -/
 def divModFnC (name : String) (w : Bool) : MFunc :=
@@ -202,7 +212,7 @@ def powFinC : MBlock :=
 def powFnC : MFunc :=
   { name := "lean_nat_pow", params := [.ptr, .ptr], ret := .ptr,
     blocks := [powEntry, powOne, powHead, powBody, powMulC, hopBlock "keep" "next" [("r", .ptr)],
-      powNext, powSqrC, powFinC, powDone, oomB] }
+      powNext, powSqrC, powFinC, powDone, powBig, powBig1, powBase, oomB] }
 
 /-! ## The right shift -/
 
@@ -267,46 +277,5 @@ def gcdFnC : MFunc :=
   { name := "lean_nat_gcd", params := [.ptr, .ptr], ret := .ptr,
     blocks := [gcEntryC, gcEntryYC, gcWordsC, gcInitC, gcHeadC, gcDone, gcTestC, gcTestY, gcBigC, gcSmall,
       gcWHead, gcWBody, gcWDone] }
-
-/-! ## The runtime -/
-
-/-- `pg_free`,`pg_alloc` and the kernels of `K`; a failure elsewhere. -/
-def baseOracleC (K : CallOracle) : CallOracle := fun s =>
-  if s = sym "pg_free" then pgFreeModel else baseOracle K s
-
-def limbFnsC : List MFunc :=
-  [lenFn, limbsFn, natFnC, incrFn, decrFn, cmpWordsFn, zeroFn, lowFn, div2Fn, clzFn, freeBigFn]
-def midFnsC : List MFunc := [natCmpFn, limbsMulFn, shl1Fn, divWordFn, digitFn, numDropFn]
-def mulFnsC : List MFunc := [mulFnC, divLoopFn]
-def bigFnsC : List MFunc :=
-  [addFn, subFnC, eqFn, ltFn, leFn, ofWordFnC, ovfMulFnC, powFnC, shiftlFn, bigDivFnC, bigModFnC, shiftrFnC,
-    landFn, lorFn, xorFn, log2Fn]
-
-/-- The entry points that call entry points of `bigFnsC`. -/
-def glFnsC : List MFunc := [gcdFnC]
-
-/-- The functions of the runtime. -/
-def cntFns : List MFunc := limbFnsC ++ (midFnsC ++ (mulFnsC ++ (bigFnsC ++ glFnsC)))
-
-def limbRuntimeC (W : Wrapper) (T : MTy → TypeAttr) (F : Nat) (K : CallOracle) : CallOracle :=
-  layer W T F (baseOracleC K) limbFnsC
-def midRuntimeC (W : Wrapper) (T : MTy → TypeAttr) (F : Nat) (K : CallOracle) : CallOracle :=
-  layer W T F (limbRuntimeC W T F K) midFnsC
-def lowRuntimeC (W : Wrapper) (T : MTy → TypeAttr) (F : Nat) (K : CallOracle) : CallOracle :=
-  layer W T F (midRuntimeC W T F K) mulFnsC
-
-/-- The levels below `lean_nat_gcd`. -/
-def bigRuntimeC (W : Wrapper) (T : MTy → TypeAttr) (F : Nat) (K : CallOracle) : CallOracle :=
-  layer W T F (lowRuntimeC W T F K) bigFnsC
-
-/-- **The runtime with counted numbers**: the entry points of `RtCnt`, and `pg_free_big`. -/
-def cntRuntime (W : Wrapper) (T : MTy → TypeAttr) (F : Nat) (K : CallOracle) : CallOracle :=
-  layer W T F (bigRuntimeC W T F K) glFnsC
-
-theorem limbFnsC_names : limbFnsC.Pairwise (fun f g => f.name ≠ g.name) := by decide
-theorem midFnsC_names : midFnsC.Pairwise (fun f g => f.name ≠ g.name) := by decide
-theorem mulFnsC_names : mulFnsC.Pairwise (fun f g => f.name ≠ g.name) := by decide
-theorem bigFnsC_names : bigFnsC.Pairwise (fun f g => f.name ≠ g.name) := by decide
-theorem glFnsC_names : glFnsC.Pairwise (fun f g => f.name ≠ g.name) := by decide
 
 end PureVeir.Proof.Mpn.Cnt

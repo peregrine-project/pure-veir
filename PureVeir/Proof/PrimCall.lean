@@ -6,36 +6,116 @@ import all Veir.Data.LLVM.Ptr.Basic
 import all Veir.Interpreter.Memory
 
 /-!
-# Builtins that call one runtime entry point: `Nat.pow`, `Nat.shiftLeft`, `Nat.gcd`, `Nat.log2`
+# Builtins that call one linked function, of any arity
 
-The emitter compiles a builtin `f` of `natCallFn?` to one call of Lean's runtime entry point
-`natCallFn? f` on both arguments, whether they are boxes or runtime number objects, as Lean's C
-back end calls them (`compileBuiltin`, `PureVeir/Compiler/Emit.lean`): `Nat.pow` calls
-`lean_nat_pow`, `Nat.shiftLeft` calls `lean_nat_shiftl` (`lean.h`:
-`lean_obj_res lean_nat_pow(b_lean_obj_arg a1, b_lean_obj_arg a2)`, the same for
-`lean_nat_shiftl`). `callFn name g` is the emitted function and `call_spec` its specification
-`PrimFnSpec`, for every builtin `f` with a binary meaning `op` whose entry point meets the model
-`NatFnAll` with `op`; `pow_spec`, `shiftLeft_spec` and `gcd_spec` are its instances, from the fields
-`pow`, `shiftl` and `gcd` of `RtModels`. `call1Fn` and `log2_spec` are the unary case
-(`natCall1Fn?`).
+The emitter compiles a builtin of the table `natCalls` to one call of the entry's symbol on all its
+arguments, whether they are boxes or runtime number objects, as Lean's C back end calls the functions
+of `lean.h` with borrowed arguments (`compileBuiltin`, `linkedBody`, `PureVeir/Compiler/Emit.lean`).
+The entry `Nat.shiftLeft` has a short way before that call; `linkCode` (`PrimShl.lean`) is the emitted function
+of an entry with this case.
+
+* `Prim.stubFn name s ps rt` is the function that calls `s` on its arguments, for every signature, and
+  `Prim.run_stub` its run;
+* `linkedFn e` is the function that is one call of the symbol of the entry `e`;
+* `primRes_call` inverts the λpure meaning of an entry: `e.ar` numbers, and the number `e.f` of them;
+* `linked_spec` is the specification `PrimFnSpec` of `linkedFn e`, for every entry, from the field `calls` of `RtModels`;
+* `callFn name g` is the case of two arguments, with any name.
 -/
 
 @[expose] public section
+
+namespace PureVeir.Proof.Prim
+
+open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
+
+/-! ## The function that calls one symbol, for every signature -/
+
+/-- The parameters `x_i, x_{i+1}, …` at the representations `ps`. -/
+def stubParams : Nat → List RTy → List MArg
+  | _, [] => []
+  | i, t :: ts => ("x" ++ toString i, t.mty) :: stubParams (i + 1) ts
+
+/-- The function `name` that calls `s` on its arguments and returns the result. -/
+def stubFn (name s : String) (ps : List RTy) (rt : RTy) : MFunc :=
+  { name := name, params := ps.map RTy.mty, ret := rt.mty,
+    blocks := [
+      { label := "entry", args := stubParams 0 ps,
+        ops := #[.call ("v" ++ toString ps.length) rt.mty s (stubParams 0 ps)],
+        term := .ret ("v" ++ toString ps.length, rt.mty) }] }
+
+theorem digitFree_x : DigitFree "x" := by
+  intro c hc
+  simp at hc
+  subst hc; rfl
+
+theorem stubParams_set (v : RuntimeValue) (i : Nat) (regs : Regs) :
+    ∀ (ps : List RTy) (j : Nat), i < j →
+      (stubParams j ps).mapM (fun a => (regs.set ("x" ++ toString i) v) a.1) =
+        (stubParams j ps).mapM (fun a => regs a.1)
+  | [], _, _ => rfl
+  | t :: ts, j, h => by
+    have hne : "x" ++ toString j ≠ "x" ++ toString i := fun he => by
+      have := fresh_ne digitFree_x digitFree_x he; omega
+    simp only [stubParams, List.mapM_cons, Regs.set_other _ _ hne,
+      stubParams_set v i regs ts (j + 1) (by omega)]
+
+/-- The parameters are bound to the arguments. -/
+theorem stub_bind : ∀ (ps : List RTy) (args : List RuntimeValue) (i : Nat), ps.length = args.length →
+    ∃ regs, bindArgs (stubParams i ps) args = some regs ∧
+      (stubParams i ps).mapM (fun a => regs a.1) = some args
+  | [], [], _, _ => ⟨_, rfl, rfl⟩
+  | [], _ :: _, _, h => by simp at h
+  | _ :: _, [], _, h => by simp at h
+  | t :: ts, v :: vs, i, h => by
+    obtain ⟨regs, h1, h2⟩ := stub_bind ts vs (i + 1) (by simpa using h)
+    refine ⟨regs.set ("x" ++ toString i) v, by simp [stubParams, bindArgs, h1], ?_⟩
+    simp only [stubParams, List.mapM_cons, Regs.set_same, stubParams_set v i regs ts (i + 1) (by omega),
+      h2]
+    rfl
+
+/-- The run of `stubFn` at positive fuel is the call of the symbol in a new frame. -/
+theorem run_stub (T : MTy → TypeAttr) (call : CallOracle) (k : Nat) (name s : String)
+    (ps : List RTy) (rt : RTy) (m : MemoryState) (args : List RuntimeValue)
+    (h : ps.length = args.length) :
+    runFuncCFG T call (k + 1) (stubFn name s ps rt) args.toArray m =
+      (call (sym s) args.toArray { m with depth := m.depth + 1 }) >>=
+        fun r => match r.2.toList with
+          | [rv] => .ok (r.1.popFrame m.depth, #[rv])
+          | _ => .fail none := by
+  obtain ⟨regs, h1, h2⟩ := stub_bind ps args 0 h
+  simp only [runFuncCFG, stubFn, h1, runFrom, execOps, execOp, h2]
+  rcases call (sym s) args.toArray { m with depth := m.depth + 1 } with _ | _ | ⟨m', rs⟩ <;>
+    simp
+  rcases h : rs.toList with _ | ⟨rv, _ | ⟨_, _⟩⟩ <;> simp [Regs.set]
+
+end PureVeir.Proof.Prim
 
 namespace PureVeir.Proof
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
-/-- The function the emitter emits for a builtin of `natCallFn?`: the call of the entry point `g`
-    on the two arguments. -/
-def callFn (name g : String) : MFunc :=
-  { name := name, params := [.ptr, .ptr], ret := .ptr,
-    blocks := [
-      { label := "entry", args := [("x0", .ptr), ("x1", .ptr)],
-        ops := #[.call "v2" .ptr g [("x0", .ptr), ("x1", .ptr)]],
-        term := .ret ("v2", .ptr) }] }
+/-! ## The linked primitives of `natCalls` -/
 
-set_option maxRecDepth 20000 in
+/-- The signature of a linked primitive: objects. -/
+abbrev linkedPs (e : NatCall) : List RTy := List.replicate e.ar .obj
+
+/-- The call of the symbol of the linked primitive `e` on all its arguments: the emitted function of `e`, but for
+    `Nat.shiftLeft`. -/
+def linkedFn (e : NatCall) : MFunc := Prim.stubFn (mangle (nameStr e.name)) e.sym (linkedPs e) .obj
+
+/-- The run of `linkedFn` on `e.ar` pointers. -/
+theorem run_linked (T : MTy → TypeAttr) (call : CallOracle) (k : Nat) (e : NatCall) (m : MemoryState)
+    (xs : List (Pointer × Nat)) (h : xs.length = e.ar) :
+    runFuncCFG T call (k + 1) (linkedFn e) (linkArgs xs).toArray m =
+      (call (sym e.sym) (linkArgs xs).toArray { m with depth := m.depth + 1 }) >>=
+        fun r => match r.2.toList with
+          | [rv] => .ok (r.1.popFrame m.depth, #[rv])
+          | _ => .fail none :=
+  Prim.run_stub T call k _ _ _ _ m _ (by simp [h])
+
+/-- The call of the entry point `g` on two objects. -/
+abbrev callFn (name g : String) : MFunc := Prim.stubFn name g [.obj, .obj] .obj
+
 /-- The run of `callFn` at positive fuel is the call of the entry point in a new frame. -/
 theorem run_call (T : MTy → TypeAttr) (call : CallOracle) (k : Nat) (name g : String)
     (m : MemoryState) (p q : Pointer) :
@@ -43,122 +123,109 @@ theorem run_call (T : MTy → TypeAttr) (call : CallOracle) (k : Nat) (name g : 
       (call (sym g) #[.addr (.val p), .addr (.val q)] { m with depth := m.depth + 1 }) >>=
         fun r => match r.2.toList with
           | [rv] => .ok (r.1.popFrame m.depth, #[rv])
-          | _ => .fail none := by
-  simp only [runFuncCFG, callFn]
-  simp [bindArgs, runFrom, execOps, execOp, Regs.int, blockOf, bindInto, Regs.set, Id.run]
-  rcases call (sym g) #[.addr (.val p), .addr (.val q)] { m with depth := m.depth + 1 } with
-    _ | _ | ⟨m', rs⟩ <;> simp
-  rcases h : rs.toList with _ | ⟨rv, _ | ⟨_, _⟩⟩ <;> simp [Regs.set]
+          | _ => .fail none :=
+  Prim.run_stub T call k name g [.obj, .obj] .obj m [.addr (.val p), .addr (.val q)] rfl
 
-/-- **The specification of a builtin that calls one entry point**: for a builtin `f` whose λpure
-meaning is `op` on two numbers, from the model `NatFnAll` of its entry point `g` with `op`. -/
-theorem call_spec (R : RtCtx) (T : MTy → TypeAttr) (f : Name) (g : String) (op : Nat → Nat → Nat)
-    (hf0 : impurePrims false f = (Mono.monoNatPrims false f).map ofMono)
-    (hf1 : natPrims false f = some (nat2 fun a b => .nat (op a b)))
-    (hmodel : ∀ {N : NatRep} {E : CallOracle}, RtModels N E → NatFnAll N (E (sym g)) op) :
-    PrimFnSpec R T f [.obj, .obj] .obj (callFn (mangle (nameStr f)) g) := by
+/-- A run of `callFn` does not depend on its name. -/
+theorem run_call_name (T : MTy → TypeAttr) (call : CallOracle) (k : Nat) (name name' g : String)
+    (m : MemoryState) (p q : Pointer) :
+    runFuncCFG T call (k + 1) (callFn name g) #[.addr (.val p), .addr (.val q)] m =
+      runFuncCFG T call (k + 1) (callFn name' g) #[.addr (.val p), .addr (.val q)] m := by
+  rw [run_call, run_call]
+
+theorem impurePrims_call :
+    ∀ e ∈ natCalls, impurePrims false e.name = (Mono.monoNatPrims false e.name).map ofMono := by
+  simp only [natCalls, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  and_intros <;> rfl
+
+theorem mapM_toMono_nats : ∀ {vs : List IVal} {ms : List Val} {ns : List Nat},
+    vs.mapM toMono? = some ms → ms.mapM Val.nat? = some ns → vs = ns.map .num
+  | [], ms, ns, h, h' => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h'
+    subst h'; rfl
+  | v :: vs, ms, ns, h, h' => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨x, hx, ms', hms, rfl⟩ := h
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h'
+    obtain ⟨n, hn, ns', hns, rfl⟩ := h'
+    cases x with
+    | nat a => cases hn; rw [toMono_nat hx, mapM_toMono_nats hms hns]; rfl
+    | _ => cases hn
+
+/-- **The λpure meaning of a linked primitive**: it returns only on `e.ar` numbers, the number `e.f` of
+    them. -/
+theorem primRes_call {e : NatCall} (he : e ∈ natCalls) {vs : List IVal} {w : IVal}
+    (h : primRes e.name vs = some w) :
+    ∃ ns : List Nat, ns.length = e.ar ∧ vs = ns.map .num ∧ w = .num (e.f ns) := by
+  simp only [primRes, impurePrims_call e he, Mono.monoNatPrims, natPrims_call e he, Option.map_some, ofMono,
+    natN] at h
+  split at h
+  · rename_i hl
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨ms, hms, x, h, hw⟩ := h
+    split at h
+    · simp only [Option.map_map, Option.map_eq_some_iff, Function.comp_apply] at h
+      obtain ⟨ns, hns, rfl⟩ := h
+      have hv := mapM_toMono_nats hms hns
+      exact ⟨ns, by rw [hl, hv]; simp, hv, ofMono_nat hw⟩
+    · cases h
+  · cases h
+
+/-- The meaning on `e.ar` numbers. -/
+theorem primRes_call_eq {e : NatCall} (he : e ∈ natCalls) {ns : List Nat} (hl : ns.length = e.ar) :
+    primRes e.name (ns.map .num) = some (.num (e.f ns)) := by
+  have h1 : ∀ ns : List Nat, (ns.map IVal.num).mapM toMono? = some (ns.map .nat) := by
+    intro ns
+    induction ns with
+    | nil => rfl
+    | cons n ns ih => simp [List.mapM_cons, toMono?, ih]
+  have h2 : ∀ ns : List Nat, (ns.map Val.nat).mapM Val.nat? = some ns := by
+    intro ns
+    induction ns with
+    | nil => rfl
+    | cons n ns ih => simp [List.mapM_cons, Val.nat?, ih]
+  simp only [primRes, impurePrims_call e he, Mono.monoNatPrims, natPrims_call e he, Option.map_some, ofMono,
+    natN, List.length_map, hl, if_true, h1, Option.bind_eq_bind, Option.bind_some, h2]
+  rfl
+
+/-- Arguments related to numbers at the object representation are pointers that represent them. -/
+theorem rvList_link {R : RtCtx} {m : MemoryState} : ∀ {ns : List Nat} {n : Nat} {args : List RuntimeValue},
+    RvListT R m (List.replicate n .obj) (ns.map .num) args →
+    ∃ xs : List (Pointer × Nat), args = linkArgs xs ∧ xs.map (·.2) = ns ∧
+      ∀ x ∈ xs, NatObj R.nat m x.1.address.toNat x.2
+  | [], _, args, h => by
+    have : args = [] := List.eq_nil_of_length_eq_zero (by simpa using h.1.symm)
+    exact ⟨[], this, rfl, by simp⟩
+  | a :: ns, n, args, ⟨hl, hn, hr⟩ => by
+    match args, n, hl, hn with
+    | r :: rs, n + 1, hl, hn =>
+      obtain ⟨p, rfl, hp⟩ := rv_obj_num (hr 0 (by simp) (by simp) (by simp))
+      obtain ⟨xs, rfl, rfl, hx⟩ := rvList_link (n := n) (ns := ns) (args := rs)
+        ⟨by simpa using hl, by simpa using hn, fun j h1 h2 h3 => by
+          have := hr (j + 1) (by simpa using h1) (by simpa using h2) (by simpa using h3)
+          simpa using this⟩
+      refine ⟨(p, a) :: xs, rfl, rfl, fun x hx' => ?_⟩
+      rcases List.mem_cons.mp hx' with rfl | hx'
+      · exact hp
+      · exact hx x hx'
+
+/-- **The specification of a linked primitive**, of any arity, from the model of its symbol. -/
+theorem linked_spec {e : NatCall} (he : e ∈ natCalls) (R : RtCtx) (T : MTy → TypeAttr) :
+    PrimFnSpec R T e.name (linkedPs e) .obj (linkedFn e) := by
   intro _ call _ hmod k m vs args w hinv hrl hres
-  obtain ⟨a, b, rfl, hw⟩ := primRes_natPrims hf0 hf1 hres
-  have hw' := ofMono_nat hw
-  obtain ⟨p, q, rfl, hp0, hq0⟩ := rvList_num2 hrl
+  obtain ⟨ns, hns, rfl, rfl⟩ := primRes_call he hres
+  obtain ⟨xs, rfl, rfl, hx⟩ := rvList_link hrl
   cases k with
   | zero => exact .inl (runFuncCFG_zero T call _ _ m)
   | succ k =>
-    show OkOrFail (runFuncCFG T call (k + 1) _ #[.addr (.val p), .addr (.val q)] m) _
-    rw [run_call, hw']
+    have hl : xs.length = e.ar := by simpa using hns
+    rw [run_linked T call k e m xs hl]
     exact callRet_spec _ rv_num_mono
-      (natRes_post (hmodel hmod _ p q a b (heapInv_depth hinv _) (hp0.mono (extends_depth m _))
-        (hq0.mono (extends_depth m _))))
-
-theorem impurePrims_pow :
-    impurePrims false ``Nat.pow = (Mono.monoNatPrims false ``Nat.pow).map ofMono := rfl
-
-theorem impurePrims_shiftLeft :
-    impurePrims false ``Nat.shiftLeft = (Mono.monoNatPrims false ``Nat.shiftLeft).map ofMono := rfl
-
-/-- **The emitted `Nat.pow`** (`lean_nat_pow`). -/
-theorem pow_spec (R : RtCtx) (T : MTy → TypeAttr) :
-    PrimFnSpec R T ``Nat.pow [.obj, .obj] .obj (callFn (mangle (nameStr ``Nat.pow)) "lean_nat_pow") :=
-  call_spec R T ``Nat.pow "lean_nat_pow" (· ^ ·) impurePrims_pow rfl (fun h => h.pow)
-
-/-- **The emitted `Nat.shiftLeft`** (`lean_nat_shiftl`). -/
-theorem shiftLeft_spec (R : RtCtx) (T : MTy → TypeAttr) :
-    PrimFnSpec R T ``Nat.shiftLeft [.obj, .obj] .obj
-      (callFn (mangle (nameStr ``Nat.shiftLeft)) "lean_nat_shiftl") :=
-  call_spec R T ``Nat.shiftLeft "lean_nat_shiftl" (· <<< ·) impurePrims_shiftLeft rfl
-    (fun h => h.shiftl)
-
-theorem impurePrims_gcd :
-    impurePrims false ``Nat.gcd = (Mono.monoNatPrims false ``Nat.gcd).map ofMono := rfl
-
-theorem impurePrims_log2 :
-    impurePrims false ``Nat.log2 = (Mono.monoNatPrims false ``Nat.log2).map ofMono := rfl
-
-/-- **The emitted `Nat.gcd`** (`lean_nat_gcd`). -/
-theorem gcd_spec (R : RtCtx) (T : MTy → TypeAttr) :
-    PrimFnSpec R T ``Nat.gcd [.obj, .obj] .obj (callFn (mangle (nameStr ``Nat.gcd)) "lean_nat_gcd") :=
-  call_spec R T ``Nat.gcd "lean_nat_gcd" Nat.gcd impurePrims_gcd rfl (fun h => h.gcd)
-
-/-- The function the emitter emits for a builtin of `natCall1Fn?`: the call of the entry point `g` on
-    the argument (`emit_Nat_log2` of `NatCallEmit.lean`). -/
-def call1Fn (name g : String) : MFunc :=
-  { name := name, params := [.ptr], ret := .ptr,
-    blocks := [
-      { label := "entry", args := [("x0", .ptr)],
-        ops := #[.call "v1" .ptr g [("x0", .ptr)]],
-        term := .ret ("v1", .ptr) }] }
-
-/-- As `run_call`. -/
-theorem run_call1 (T : MTy → TypeAttr) (call : CallOracle) (k : Nat) (name g : String)
-    (m : MemoryState) (p : Pointer) :
-    runFuncCFG T call (k + 1) (call1Fn name g) #[.addr (.val p)] m =
-      (call (sym g) #[.addr (.val p)] { m with depth := m.depth + 1 }) >>=
-        fun r => match r.2.toList with
-          | [rv] => .ok (r.1.popFrame m.depth, #[rv])
-          | _ => .fail none := by
-  simp only [runFuncCFG, call1Fn]
-  simp [bindArgs, runFrom, execOps, execOp, Regs.set]
-  rcases call (sym g) #[.addr (.val p)] { m with depth := m.depth + 1 } with
-    _ | _ | ⟨m', rs⟩ <;> simp
-  rcases h : rs.toList with _ | ⟨rv, _ | ⟨_, _⟩⟩ <;> simp [Regs.set]
-
-/-- As `primRes_natPrims`, for `Nat.log2`. -/
-theorem primRes_log2 {vs : List IVal} {w : IVal} (h : primRes ``Nat.log2 vs = some w) :
-    ∃ a, vs = [.num a] ∧ w = .num (Nat.log2 a) := by
-  simp only [primRes, impurePrims_log2, Mono.monoNatPrims, natPrims, Option.map_some, ofMono,
-    nat1] at h
-  split at h
-  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-    obtain ⟨ms, hms, h⟩ := h
-    match vs, hms with
-    | [v], hms =>
-      simp only [List.mapM_cons, List.mapM_nil, Option.bind_eq_bind, Option.bind_eq_some_iff,
-        Option.pure_def, Option.some.injEq] at hms
-      obtain ⟨x, hx, _, rfl, rfl⟩ := hms
-      cases x with
-      | nat a =>
-        simp only [Option.map_some, Option.some.injEq] at h
-        obtain ⟨y, rfl, h⟩ := h
-        exact ⟨a, by rw [toMono_nat hx], ofMono_nat h⟩
-      | _ => simp at h
-  · cases h
-
-/-- **The emitted `Nat.log2`** (`lean_nat_log2`). -/
-theorem log2_spec (R : RtCtx) (T : MTy → TypeAttr) :
-    PrimFnSpec R T ``Nat.log2 [.obj] .obj
-      (call1Fn (mangle (nameStr ``Nat.log2)) "lean_nat_log2") := by
-  intro _ call _ hmod k m vs args w hinv hrl hres
-  obtain ⟨a, rfl, rfl⟩ := primRes_log2 hres
-  obtain ⟨hl, -, hr⟩ := hrl
-  match args, hl with
-  | [r0], _ =>
-    obtain ⟨p, rfl, hp⟩ := rv_obj_num (hr 0 (by simp) (by simp) (by simp))
-    cases k with
-    | zero => exact .inl (runFuncCFG_zero T call _ _ m)
-    | succ k =>
-      show OkOrFail (runFuncCFG T call (k + 1) _ #[.addr (.val p)] m) _
-      rw [run_call1]
-      exact callRet_spec _ rv_num_mono
-        (natRes_post (hmod.log2 _ p a (heapInv_depth hinv _) (hp.mono (extends_depth m _))))
+      (natRes_post (hmod.calls e he _ xs (heapInv_depth hinv _) hl
+        fun x h => (hx x h).mono (extends_depth m _)))
 
 end PureVeir.Proof

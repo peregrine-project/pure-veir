@@ -42,7 +42,7 @@ section
 variable {T : MTy → TypeAttr} [NumM] [LiveB] [NumB] {rt : CallOracle} {w : W} {pd : Nat → Nat}
 
 /-- **`ApplySpecC` at level `n` of the knot**, with calls on registers: `applySpecC_knotB`. -/
-theorem applySpecC_knotD {gs : List Name} (ho : NumM.old = false) (hal : NumM.al)
+theorem applySpecC_knotD {gs : List Name} [NoArr] (ho : NumM.old = false) (hal : NumM.al)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
@@ -71,7 +71,7 @@ theorem applySpecC_knotD {gs : List Name} (ho : NumM.old = false) (hal : NumM.al
   cases n with
   | zero => exact applySpecC_of_fail fun a m => ⟨none, knotB_zero_fn hs1 hs2 hs3 hs4 a m⟩
   | succ n =>
-    obtain ⟨hi, hde, hfr, hall⟩ := knotB_rt (T := T) (fi := fi) (w := w) ho hal hFB hnb n
+    obtain ⟨hi, hde, hfr, hall⟩ := knotB_rt (T := T) (fi := fi) (w := w) (decMode_new ho) (.inr hal) hFB hnb n
     refine applySpecC_dirProg hal hT8 hT hT16 hTp fi hi hde hfr hall (F := F)
       (fun a m => knotB_succ_app hfa a m) har hPar hbig hpd fun g hg => ?_
     obtain ⟨h1, h2, h3, h4⟩ := hcs g hg
@@ -97,7 +97,7 @@ theorem applySpecC_knotD {gs : List Name} (ho : NumM.old = false) (hal : NumM.al
 
 /-- **`CallSpecCB` for every declaration of a checked program, with calls on registers**, at every level of the knot of a
     world. The premises are those of `callSpecCB_of_check`. -/
-theorem callSpecCB_of_checkD (hpd : ∀ k, k ≤ pd k) (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntRep rt)
+theorem callSpecCB_of_checkD (hpd : ∀ k, k ≤ pd k) [NoArr] (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntRep rt)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)

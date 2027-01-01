@@ -1,6 +1,7 @@
 module
 
 public import PureVeir.Proof.RcFree.ApplyBase
+public import PureVeir.Proof.RcReuse.ApplyBase
 import all Veir.Interpreter.Memory.Allocation
 import all Veir.Interpreter.Memory
 import all Veir.Data.LLVM.Int.Basic
@@ -113,6 +114,96 @@ theorem apLoopP [RankM] {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .i
       apLoopP hT hTp fi hinc hg hfA hnf hAbove j (k + 1) regs1 Mk' f (by omega) ⟨D', hv'⟩ hch1 hcl1 hb1
         htag' hoA' (by rw [hd', hd]) fk (by rw [f7]; exact h7) (by rw [f16]; exact h16)
     refine ⟨regs', Mn, ?_, by rw [e0, f0], by rw [e41, f41], by rw [e44, f44], hvn, hchn, hcln, hbn,
+      htagn, hoAn, hdn, fun b hb64 hbA => ?_, hfr.trans hfrn (fun e he => he)⟩
+    · rw [show f + 2 * (j + 1) + 1 = (f + 2 * j + 1) + 2 by omega, hstep]; exact hrun'
+    · rw [hbyn b hb64 hbA, hkeep b hb64 fun e he => .inr (by have := hAbove e he; omega)]
+
+/-- **`apLoopP` with no bound on the references**: the loop fails, where a `pg_inc` fails, or does as in
+    `apLoopP`. The bound `W` of the budget is any number. -/
+theorem apLoopP_chk [RankM] {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (hmx : MaxFails call) (fi : Nat)
+    (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
+    {U G : List CEnt} {m₀ : MemoryState} {g : CEnt} (hg : g ∈ G) {Tk0 : List Nat} {B d iA W : Nat}
+    {oA : MemoryObject} (hfA : oA.frame ≠ some (d + 1)) (hnf : g.ws.length < 65536)
+    (hAbove : ∀ e ∈ U, e.a + 4 ≤ oA.base.toNat) :
+    ∀ (j k : Nat) (regs : Regs) (Mk : MemoryState) (f : Nat), k + j = g.ws.length →
+      (∃ D, CountViewD (U.map CEnt.a) D m₀ Mk) →
+      CHeapX X U Mk G ((g.ws.take k).reverse ++ Tk0) → CClosed G ((g.ws.take k).reverse ++ Tk0) →
+      total G ((g.ws.take k).reverse ++ Tk0) + (j + B) < W →
+      BytesVal Mk (g.a + 7) 1 245 →
+      Mk.objects[iA]? = some oA → Mk.depth = d →
+      regs "k30" = some (.int 64 (.val (BitVec.ofNat 64 k))) →
+      regs "v7" = some (.int 64 (.val (BitVec.ofNat 64 g.ws.length))) →
+      regs "a16" = some (.addr (.val (ptrAt (g.a + 24)))) →
+      (∃ op, runFrom T call applyRCLit.blocks (f + 2 * j + 1) apPl.ops.toList apPl.term regs Mk = .fail op) ∨
+      ∃ regs' Mn, runFrom T call applyRCLit.blocks (f + 2 * j + 1) apPl.ops.toList apPl.term regs Mk =
+          runFrom T call applyRCLit.blocks f apPdone.ops.toList apPdone.term regs' Mn ∧
+        regs' "x0" = regs "x0" ∧ regs' "o20" = regs "o20" ∧ regs' "v44" = regs "v44" ∧
+        (∃ D, CountViewD (U.map CEnt.a) D m₀ Mn) ∧
+        CHeapX X U Mn G (g.ws.reverse ++ Tk0) ∧ CClosed G (g.ws.reverse ++ Tk0) ∧
+        total G (g.ws.reverse ++ Tk0) + B < W ∧ BytesVal Mn (g.a + 7) 1 245 ∧
+        Mn.objects[iA]? = some oA ∧ Mn.depth = d ∧
+        (∀ b, b < 2 ^ 64 → oA.base.toNat ≤ b → Mn.byte (UInt64.ofNat b) = Mk.byte (UInt64.ofNat b)) ∧
+        DFrame G Mk Mn
+  | 0, k, regs, Mk, f, hkj, hv, hch, hcl, hb, htag, hoA, hd, hk, h7, h16 => by
+    obtain rfl : k = g.ws.length := by omega
+    rw [List.take_of_length_le (Nat.le_refl _)] at hch hcl hb
+    obtain ⟨regs', e0, e41, e44, hrun⟩ := apPl_exit (T := T) (call := call) f regs Mk hnf hk h7
+    exact .inr ⟨regs', Mk, by rw [Nat.mul_zero, Nat.add_zero]; exact hrun, e0, e41, e44, hv, hch, hcl,
+      by omega, htag, hoA, hd, fun _ _ _ => rfl, DFrame.refl G Mk⟩
+  | j + 1, k, regs, Mk, f, hkj, ⟨D, hv⟩, hch, hcl, hb, htag, hoA, hd, hk, h7, h16 => by
+    have hkl : k < g.ws.length := by omega
+    have hgU := hch.sub g hg
+    have hcc := (hch.obj g hg).cClo_of_tag htag
+    have hgs := hcc.size
+    have hglt := hcc.lt
+    have hfld := hcc.fields k hkl
+    have hw : PtrAt Mk (g.a + 24 + 8 * k) g.ws[k] := by
+      have h8 := hcc.obj.scalarAt (b := g.a + 24 + 8 * k) (k := 8) (by omega) (by omega)
+        (by unfold cloObjOff at hfld; rwa [show g.a + (24 + 8 * k) = g.a + 24 + 8 * k by omega] at hfld)
+      exact h8
+    have hwlt : g.ws[k] < 2 ^ 64 := by have := hfld.1; simpa using this
+    have hp : g.ws[k] % 2 = 1 ∨ g.ws[k] ∈ ((g.ws.take k).reverse ++ Tk0) ++ G.flatMap CEnt.ws :=
+      .inr (List.mem_append_right _ (List.mem_flatMap.mpr ⟨g, hg, List.getElem_mem hkl⟩))
+    rcases incCall_frames_chk hT hmx fi hinc hch hcl hp hwlt with
+      ⟨op, hop⟩ | ⟨Mk', hrun, hch', hfr, hobj', hd', hby'⟩
+    · refine .inl ⟨op, ?_⟩
+      rw [show f + 2 * (j + 1) + 1 = (f + 2 * j + 1) + 2 by omega]
+      exact apPl_fail hTp _ regs Mk (c := g.a) (by omega) hkl hnf hk h7 h16 hw hop
+    obtain ⟨D', hv'⟩ := hfr.view hv hch.sub
+    have hpG : g.ws[k] % 2 = 1 ∨ g.ws[k] ∈ G.map CEnt.a :=
+      hcl _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨g, hg, List.getElem_mem hkl⟩))
+    -- bytes away from the count words are kept
+    have hkeep : ∀ b, b < 2 ^ 64 → (∀ e ∈ U, b < e.a ∨ e.a + 4 ≤ b) →
+        Mk'.byte (UInt64.ofNat b) = Mk.byte (UInt64.ofNat b) := by
+      intro b hb64 hbU
+      apply hby' b hb64
+      rcases hpG with hodd | hmem
+      · exact .inl hodd
+      · obtain ⟨e, he, hea⟩ := List.mem_map.mp hmem
+        rw [← hea]; exact .inr (hbU e (hch.sub e he))
+    have hgav : ∀ b, g.a + 6 ≤ b → b < g.a + g.s → ∀ e ∈ U, b < e.a ∨ e.a + 4 ≤ b := by
+      intro b h1 h2 e he
+      have := hch.udisj.rcAvoid hgU (b := b) (k := 1) h1 (by omega) e.a (List.mem_map.mpr ⟨e, he, rfl⟩)
+      omega
+    have htag' : BytesVal Mk' (g.a + 7) 1 245 :=
+      htag.congr fun i hi => hkeep _ (by omega) (hgav _ (by omega) (by simp at hi; omega))
+    have hoA' : Mk'.objects[iA]? = some oA := by
+      rw [hobj', Array.getElem?_map, hoA, hd]; simp [hfA]
+    obtain ⟨regs1, f0, f41, f44, f7, f16, fk, hstep⟩ :=
+      apPl_step (T := T) hTp (f + 2 * j + 1) regs Mk Mk' (c := g.a) (by omega) hkl hnf hk h7 h16 hw hrun
+    have hch1 : CHeapX X U Mk' G ((g.ws.take (k + 1)).reverse ++ Tk0) := by
+      rw [take_succ_reverse hkl]; exact hch'
+    have hcl1 : CClosed G ((g.ws.take (k + 1)).reverse ++ Tk0) := by
+      rw [take_succ_reverse hkl]; exact hcl.cons hpG
+    have hb1 : total G ((g.ws.take (k + 1)).reverse ++ Tk0) + (j + B) < W := by
+      rw [take_succ_reverse hkl]
+      simp only [total, List.cons_append, List.length_cons, List.length_append] at hb ⊢; omega
+    rcases apLoopP_chk hT hTp hmx fi hinc hg hfA hnf hAbove j (k + 1) regs1 Mk' f (by omega) ⟨D', hv'⟩ hch1 hcl1
+        hb1 htag' hoA' (by rw [hd', hd]) fk (by rw [f7]; exact h7) (by rw [f16]; exact h16) with
+      ⟨op, hop⟩ | ⟨regs', Mn, hrun', e0, e41, e44, hvn, hchn, hcln, hbn, htagn, hoAn, hdn, hbyn, hfrn⟩
+    · exact .inl ⟨op, by rw [show f + 2 * (j + 1) + 1 = (f + 2 * j + 1) + 2 by omega, hstep]; exact hop⟩
+    refine .inr ⟨regs', Mn, ?_, by rw [e0, f0], by rw [e41, f41], by rw [e44, f44], hvn, hchn, hcln, hbn,
       htagn, hoAn, hdn, fun b hb64 hbA => ?_, hfr.trans hfrn (fun e he => he)⟩
     · rw [show f + 2 * (j + 1) + 1 = (f + 2 * j + 1) + 2 by omega, hstep]; exact hrun'
     · rw [hbyn b hb64 hbA, hkeep b hb64 fun e he => .inr (by have := hAbove e he; omega)]

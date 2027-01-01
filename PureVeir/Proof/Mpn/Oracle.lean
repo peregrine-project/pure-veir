@@ -231,10 +231,42 @@ theorem uOfBigNat_of_glue {w : Nat} {g : List Nat → Nat} (h : GlueToWord w g) 
     rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, h _ hN, hv, Nat.mod_mod]
   simp only [hd, e]
 
+/-! ## Functions on lists of numbers -/
+
+/-- The address of an argument. -/
+def ptr? : RuntimeValue → Option Nat
+  | .addr (.val p) => some p.address.toNat
+  | _ => none
+
+/-- An entry point on a list of numbers, with a number as the result, by its meaning. -/
+def natExtN (op : List Nat → Nat) : Ext := fun args m =>
+  match args.toList.mapM ptr? with
+  | some ps => retNat m (toLimbs (op (ps.map fun a => lval (decodeLimbs m a))))
+  | none => .fail none
+
+theorem mapM_link : ∀ xs : List (Pointer × Nat), (linkArgs xs).mapM ptr? = some (xs.map (·.1.address.toNat))
+  | [] => rfl
+  | x :: xs => by
+    have h := mapM_link xs
+    simp only [linkArgs, List.map_cons, List.mapM_cons] at h ⊢
+    rw [h]; rfl
+
+theorem natFnN_of (op : List Nat → Nat) (ar : Nat) : NatFnN limbRep (natExtN op) ar op := by
+  intro m xs hinv _ hx
+  have e : (xs.map (·.1.address.toNat)).map (fun a => lval (decodeLimbs m a)) = xs.map (·.2) := by
+    rw [List.map_map]
+    refine List.map_congr_left fun x h => ?_
+    show lval (decodeLimbs m x.1.address.toNat) = x.2
+    rw [decodeLimbs_eq (hx x h)]; exact (toLimbs_spec x.2).2
+  have h := retNat_spec hinv (toLimbs_spec (op (xs.map (·.2)))).1
+  rw [(toLimbs_spec (op (xs.map (·.2)))).2] at h
+  simp only [natExtN, mapM_link, e]
+  exact h
+
 /-! ## The oracle -/
 
-/-- The 24 entry points of `RtModels` with their algorithms. -/
-def glueTable : List (String × Ext) :=
+/-- The 24 entry points of `RtModels` with their algorithms, and the primitives on arrays by their meaning. -/
+def glueTable : List (String × Ext) := arrCalls.map (fun A => (A.sym, natExtN A.natF)) ++
   [("lean_nat_big_add", natExt addGlue),
    ("lean_nat_big_sub", natExt subGlue),
    ("lean_nat_big_mul", natExt mulGlue),
@@ -276,7 +308,34 @@ theorem glueOracle_eq {s : String} {f : Ext}
     · rw [beq_false_of_ne he, beq_false_of_ne (sym_ne he)]
   simp only [glueOracle, hc, h]
 
-/-- **`RtModels` holds for the limb representation**, in all 24 fields at once. -/
+/-- `glueOracle` has no function for a kernel that is not a primitive on arrays. -/
+theorem glueOracle_kernels : ∀ e ∈ natKernels, e.sym ∉ arrCalls.map (·.sym) →
+    ∀ a m, ∃ op, glueOracle (sym e.sym) a m = .fail op := by
+  have h : ∀ e ∈ natKernels, e.sym ∉ arrCalls.map (·.sym) → glueTable.find? (fun g => g.1 == e.sym) = none := by
+    intro e he hne
+    exact Option.isNone_iff_eq_none.mp
+      ((show ∀ e ∈ natKernels, e.sym ∉ arrCalls.map (·.sym) →
+        (glueTable.find? (fun g => g.1 == e.sym)).isNone = true by decide +kernel) e he hne)
+  intro e he hne a m
+  have hc : glueTable.find? (fun g => sym g.1 == sym e.sym) = none := by
+    rw [List.find?_eq_none]
+    intro g hg hs
+    have := List.find?_eq_none.mp (h e he hne) g hg
+    exact this (by simpa using sym_inj (by simpa using hs))
+  exact ⟨none, by simp only [glueOracle, hc]⟩
+
+/-- The primitives on arrays meet their contract in `glueOracle`, and the other kernels fail. -/
+theorem glueOracle_natKernels : ∀ e ∈ natKernels, NatFnN limbRep (glueOracle (sym e.sym)) e.ar e.f := by
+  intro e he
+  by_cases hne : e.sym ∈ arrCalls.map (·.sym)
+  · simp only [natKernels, natCalls, List.drop_succ_cons, List.drop_zero, List.mem_cons, List.not_mem_nil, or_false] at he
+    rcases he with rfl | rfl | rfl
+    · exact absurd hne (by decide)
+    · exact absurd hne (by decide)
+    · rw [glueOracle_eq (f := natExtN shaCall.natF) rfl]; exact natFnN_of _ _
+  · exact fun _ _ _ _ _ => .inl (glueOracle_kernels e he hne _ _)
+
+/-- **`RtModels` holds for the limb representation**, in all fields at once; the kernels that are no primitives on arrays by failure. -/
 theorem glueOracle_models : RtModels limbRep glueOracle where
   add := by rw [glueOracle_eq]; exact natFn2_of_glue add_correct; rfl
   sub := by rw [glueOracle_eq]; exact natFn2_of_glue sub_correct; rfl
@@ -298,13 +357,18 @@ theorem glueOracle_models : RtModels limbRep glueOracle where
   uint32OfNat := by rw [glueOracle_eq]; exact uOfBigNat_of_glue uint32OfNat_correct; rfl
   uint64OfNat := by rw [glueOracle_eq]; exact uOfBigNat_of_glue uint64OfNat_correct; rfl
   usizeOfNat := by rw [glueOracle_eq]; exact uOfBigNat_of_glue usizeOfNat_correct; rfl
-  pow := by rw [glueOracle_eq]; exact natFnAll_of_glue pow_correct; rfl
-  shiftl := by rw [glueOracle_eq]; exact natFnAll_of_glue shiftl_correct; rfl
-  gcd := by rw [glueOracle_eq]; exact natFnAll_of_glue gcdGlue_correct; rfl
-  log2 := by rw [glueOracle_eq]; exact natFnAll1_of_glue log2Glue_correct; rfl
+  calls := natCalls_cases
+    (natFnN_two.mpr (by rw [glueOracle_eq]; exact natFnAll_of_glue pow_correct; rfl))
+    (natFnN_two.mpr (by rw [glueOracle_eq]; exact natFnAll_of_glue shiftl_correct; rfl))
+    (natFnN_two.mpr (by rw [glueOracle_eq]; exact natFnAll_of_glue gcdGlue_correct; rfl))
+    (natFnN_one.mpr (by rw [glueOracle_eq]; exact natFnAll1_of_glue log2Glue_correct; rfl))
+    glueOracle_natKernels
 
-/-- Every entry point of the module is covered by a field of `RtModels`. -/
+/-- Every entry point of the module has a function in `glueTable`, but the symbols of the kernels that are no primitives on
+    arrays, at which `glueOracle` fails (`glueOracle_kernels`). -/
 theorem rtNames_uncovered :
-    rtNames.filter (fun s => (glueTable.find? (fun e => e.1 == s)).isNone) = [] := by decide +kernel
+    rtNames.filter (fun s => (glueTable.find? (fun e => e.1 == s)).isNone) =
+      (natKernels.map (·.sym)).filter fun s => !(arrCalls.map (·.sym)).contains s := by
+  decide +kernel
 
 end PureVeir.Proof.Mpn

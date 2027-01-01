@@ -31,14 +31,14 @@ variable [NumM] [LiveB] [NumB] {rt : CallOracle} {w : W}
 
 omit [NumB] in
 /-- **The run theorem for any oracle `call` that meets the specification of `root`**: `rcMainR_num_run`. -/
-theorem rcMainR_num_run_spec {call : CallOracle}
+theorem rcMainR_num_run_spec [CntBound] {call : CallOracle}
     {dr : List (Decl .impure)} {ss : List Sk} {F : Name → List Bool} {Yv : Name → List FVarId}
     {Cs Bs : List Name} (h : rcFragR dr ss F Yv Cs Bs = true)
     {root : Name} (hroot : root ∈ dr.map (·.name))
     (hS : CallSpecCB (rtRN dr ss) (progR dr ss) call root (F root) (costF (progR dr ss) root)
       (PreE (progR dr ss) Cs (arR dr ss) root)) (har : arR dr ss root = 0)
     {n₀ k : Nat} (hrun : callDecl (progR dr ss) n₀ root [] = .ok (.num k))
-    (hcost : costF (progR dr ss) root [] < 2 ^ 32) {m : MemoryState} (hinv : HeapInv m)
+    (hcost : costF (progR dr ss) root [] < CntBound.W) {m : MemoryState} (hinv : HeapInv m)
     (hgl : GlobalsOK m) (hb : NumM.tidy → m.objects.size ≤ LiveB.b) :
     OkOrFail (call (sym (mangle (nameStr root))) #[] m)
       fun r =>
@@ -87,7 +87,7 @@ theorem rcMainR_num_run_spec {call : CallOracle}
 /-- **The run theorem**: the result is the number `k`, the only reference from outside to the counted heap at the end,
     and no token is left; a number of `2^63` or more is a number object of that heap. A dead object of the start
     memory without a frame is dead at the end. -/
-theorem rcMainR_num_run (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntRep rt)
+theorem rcMainR_num_run [NoArr] (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntRep rt)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAttr}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
@@ -97,7 +97,7 @@ theorem rcMainR_num_run (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntR
     (htag : tagsRB dr = true) (hbig : "pg_free_big" ∉ namesR dr ss Cs Bs)
     {root : Name} (hroot : root ∈ dr.map (·.name)) (har : arR dr ss root = 0)
     {n₀ k : Nat} (hrun : callDecl (progR dr ss) n₀ root [] = .ok (.num k))
-    (hcost : costF (progR dr ss) root [] < 2 ^ 32) {m : MemoryState} (hinv : HeapInv m)
+    {m : MemoryState} (hinv : HeapInv m)
     (hgl : GlobalsOK m) (hb : NumM.tidy → m.objects.size ≤ LiveB.b) (n : Nat) :
     OkOrFail (knotB rt w T fi (fueled (fuel + 4) (tableR dr ss Cs Bs)) n (sym (mangle (nameStr root))) #[] m)
       fun r =>
@@ -106,9 +106,10 @@ theorem rcMainR_num_run (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntR
           (2 ^ 63 ≤ k → ∃ e ∈ G, e.a = p ∧ ∃ c, CNum r.1 e c ∧ CntOK (refs G [p] p) c)) ∧
       ∀ (i : Nat) (o o' : MemoryObject), m.objects[i]? = some o → o.live = false → o.frame = none →
         r.1.objects[i]? = some o' → o'.live = false :=
+  letI : CntBound := ⟨costF (progR dr ss) root [] + 1⟩
   rcMainR_num_run_spec h hroot
-    (callSpecCB_of_checkR (w := w) ho hal hC hFB hT8 hT hT16 hTp fi fuel h hcomp htag hbig n root hroot)
-    har hrun hcost hinv hgl hb
+    (callSpecCB_of_checkR (w := w) ho (.inr hal) hC hFB hT8 hT hT16 hTp fi fuel h hcomp htag hbig n root hroot)
+    har hrun (Nat.lt_succ_self _) hinv hgl hb
 
 end
 
@@ -118,9 +119,9 @@ attribute [local instance] cntMode
 variable [NumB] {rt : CallOracle} {w : W}
 
 omit [NumB] in
-/-- **The right number, and every object but the result freed, for any oracle `call` that meets the specification of
-    `root`**: `rcMainR_num_freedS`. -/
-theorem rcMainR_num_freed_spec [StartM] {call : CallOracle}
+/-- **The right number, and every new object but the result freed, from any memory**, for any oracle `call` that meets the
+    specification of `root`. A dead object of the start memory without a frame is dead at the end. -/
+theorem rcMainR_num_new_spec [StartM] [CntBound] {call : CallOracle}
     {dr : List (Decl .impure)} {ss : List Sk} {F : Name → List Bool} {Yv : Name → List FVarId}
     {Cs Bs : List Name} (h : rcFragR dr ss F Yv Cs Bs = true)
     {root : Name} (hroot : root ∈ dr.map (·.name)) {m : MemoryState}
@@ -128,24 +129,41 @@ theorem rcMainR_num_freed_spec [StartM] {call : CallOracle}
       CallSpecCB (rtRN dr ss) (progR dr ss) call root (F root) (costF (progR dr ss) root)
         (PreE (progR dr ss) Cs (arR dr ss) root)) (har : arR dr ss root = 0)
     {n₀ k : Nat} (hrun : callDecl (progR dr ss) n₀ root [] = .ok (.num k))
-    (hcost : costF (progR dr ss) root [] < 2 ^ 32) (hinv : HeapInv m)
+    (hcost : costF (progR dr ss) root [] < CntBound.W) (hinv : HeapInv m) (hgl : GlobalsOK m) :
+    OkOrFail (call (sym (mangle (nameStr root))) #[] m) fun r =>
+      RunFreed m.objects.size k r ∧ ∀ (i : Nat) (o o' : MemoryObject), m.objects[i]? = some o → o.live = false →
+        o.frame = none → r.1.objects[i]? = some o' → o'.live = false := by
+  letI : LiveB := ⟨m.objects.size⟩
+  refine (rcMainR_num_run_spec h hroot hS har hrun hcost hinv hgl (fun _ => Nat.le_refl _)).mono ?_
+  rintro r ⟨⟨p, hp, hr, hi, hn, U, G, hch, -, hb⟩, hold⟩
+  refine ⟨⟨p, hp, hr, hi, hn, ?_⟩, hold⟩
+  rcases hn with ⟨hk, hpk⟩ | ⟨hk, -⟩
+  · have hpk : p = 2 * k + 1 := hpk
+    exact .inl ⟨hk, hpk, fun i o hi hb hf =>
+      Free.CHeapX.none_of_box trivial (fun h => nomatch h) hch (by omega) hi hb hf⟩
+  · obtain ⟨e, he, rfl, c, hc, -⟩ := hb hk
+    obtain ⟨-, h1, h2⟩ := Free.CHeapX.only_num trivial rfl hch he hc
+    exact .inr ⟨hk, e, rfl, h1, h2⟩
+
+omit [NumB] in
+/-- **The right number, and every object but the result freed, for any oracle `call` that meets the specification of
+    `root`**: `rcMainR_num_freedS`. -/
+theorem rcMainR_num_freed_spec [StartM] [CntBound] {call : CallOracle}
+    {dr : List (Decl .impure)} {ss : List Sk} {F : Name → List Bool} {Yv : Name → List FVarId}
+    {Cs Bs : List Name} (h : rcFragR dr ss F Yv Cs Bs = true)
+    {root : Name} (hroot : root ∈ dr.map (·.name)) {m : MemoryState}
+    (hS : letI : LiveB := ⟨m.objects.size⟩
+      CallSpecCB (rtRN dr ss) (progR dr ss) call root (F root) (costF (progR dr ss) root)
+        (PreE (progR dr ss) Cs (arR dr ss) root)) (har : arR dr ss root = 0)
+    {n₀ k : Nat} (hrun : callDecl (progR dr ss) n₀ root [] = .ok (.num k))
+    (hcost : costF (progR dr ss) root [] < CntBound.W) (hinv : HeapInv m)
     (hgl : GlobalsOK m) (hdead : ∀ o ∈ m.objects, o.live = false ∧ o.frame = none) :
     OkOrFail (call (sym (mangle (nameStr root))) #[] m) fun r =>
       RunFreed m.objects.size k r ∧ ∀ (i : Nat) (o : MemoryObject), r.1.objects[i]? = some o →
         i < m.objects.size → o.frame = none → o.live = false := by
-  letI : LiveB := ⟨m.objects.size⟩
-  refine (rcMainR_num_run_spec h hroot hS har hrun hcost hinv hgl (fun _ => Nat.le_refl _)).mono ?_
-  rintro r ⟨⟨p, hp, hr, hi, hn, U, G, hch, -, hb⟩, hold⟩
-  refine ⟨⟨p, hp, hr, hi, hn, ?_⟩, fun i o hio his _ => ?_⟩
-  · rcases hn with ⟨hk, hpk⟩ | ⟨hk, -⟩
-    · have hpk : p = 2 * k + 1 := hpk
-      exact .inl ⟨hk, hpk, fun i o hi hb hf =>
-        Free.CHeapX.none_of_box trivial (fun h => nomatch h) hch (by omega) hi hb hf⟩
-    · obtain ⟨e, he, rfl, c, hc, -⟩ := hb hk
-      obtain ⟨-, h1, h2⟩ := Free.CHeapX.only_num trivial rfl hch he hc
-      exact .inr ⟨hk, e, rfl, h1, h2⟩
-  · obtain ⟨hl, hf⟩ := hdead _ (Array.getElem_mem his)
-    exact hold i _ o (Array.getElem?_eq_getElem his) hl hf hio
+  refine (rcMainR_num_new_spec h hroot hS har hrun hcost hinv hgl).mono fun r hr => ⟨hr.1, fun i o hio his _ => ?_⟩
+  obtain ⟨hl, hf⟩ := hdead _ (Array.getElem_mem his)
+  exact hr.2 i _ o (Array.getElem?_eq_getElem his) hl hf hio
 
 /-- `rcMainR_num_freedW` in every mode `cntMode` with aligned objects. -/
 theorem rcMainR_num_freedS [StartM] (hal : StartM.al) (hC : RtCnt cntRep rt)
@@ -158,16 +176,17 @@ theorem rcMainR_num_freedS [StartM] (hal : StartM.al) (hC : RtCnt cntRep rt)
     (htag : tagsRB dr = true) (hbig : "pg_free_big" ∉ namesR dr ss Cs Bs)
     {root : Name} (hroot : root ∈ dr.map (·.name)) (har : arR dr ss root = 0)
     {n₀ k : Nat} (hrun : callDecl (progR dr ss) n₀ root [] = .ok (.num k))
-    (hcost : costF (progR dr ss) root [] < 2 ^ 32) {m : MemoryState} (hinv : HeapInv m)
+    {m : MemoryState} (hinv : HeapInv m)
     (hgl : GlobalsOK m) (hdead : ∀ o ∈ m.objects, o.live = false ∧ o.frame = none) (n : Nat) :
     OkOrFail (knotR (wAl w) wFree rt (wEnt w) T fi (fueled (fuel + 4) (tableR dr ss Cs Bs)) n
         (sym (mangle (nameStr root))) #[] m) fun r =>
       RunFreed m.objects.size k r ∧ ∀ (i : Nat) (o : MemoryObject), r.1.objects[i]? = some o →
         i < m.objects.size → o.frame = none → o.live = false :=
   letI : LiveB := ⟨m.objects.size⟩
+  letI : CntBound := ⟨costF (progR dr ss) root [] + 1⟩
   rcMainR_num_freed_spec (call := knotB rt w T fi (fueled (fuel + 4) (tableR dr ss Cs Bs)) n) h hroot
-    (callSpecCB_of_checkR (w := w) rfl hal hC hFB hT8 hT hT16 hTp fi fuel h hcomp htag hbig n root hroot)
-    har hrun hcost hinv hgl hdead
+    (callSpecCB_of_checkR (w := w) rfl (.inr hal) hC hFB hT8 hT hT16 hTp fi fuel h hcomp htag hbig n root hroot)
+    har hrun (Nat.lt_succ_self _) hinv hgl hdead
 
 /-- **The right number of any size, with reset and reuse, in every world.** From a memory whose objects are all dead,
     the run in the world `w` fails or returns the number `k`; every heap object but the result is dead at the end.
@@ -185,14 +204,14 @@ theorem rcMainR_num_freedW (hC : letI : StartM := alStart; RtCnt cntRep rt)
     (htag : tagsRB dr = true) (hbig : "pg_free_big" ∉ namesR dr ss Cs Bs)
     {root : Name} (hroot : root ∈ dr.map (·.name)) (har : arR dr ss root = 0)
     {n₀ k : Nat} (hrun : callDecl (progR dr ss) n₀ root [] = .ok (.num k))
-    (hcost : costF (progR dr ss) root [] < 2 ^ 32) {m : MemoryState} (hinv : HeapInv m)
+    {m : MemoryState} (hinv : HeapInv m)
     (hgl : GlobalsOK m) (hdead : ∀ o ∈ m.objects, o.live = false ∧ o.frame = none) (n : Nat) :
     OkOrFail (knotR (wAl w) wFree rt (wEnt w) T fi (fueled (fuel + 4) (tableR dr ss Cs Bs)) n
         (sym (mangle (nameStr root))) #[] m) fun r =>
       (letI : StartM := alStart; RunFreed m.objects.size k r) ∧ ∀ (i : Nat) (o : MemoryObject),
         r.1.objects[i]? = some o → i < m.objects.size → o.frame = none → o.live = false :=
   letI : StartM := alStart
-  rcMainR_num_freedS trivial hC hFB hT8 hT hT16 hTp fi fuel h hcomp htag hbig hroot har hrun hcost hinv hgl
+  rcMainR_num_freedS trivial hC hFB hT8 hT hT16 hTp fi fuel h hcomp htag hbig hroot har hrun hinv hgl
     hdead n
 
 end PureVeir.Proof.RcMain.Free.Reu

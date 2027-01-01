@@ -31,12 +31,10 @@ structure RtSpec (E : CallOracle) : Prop where
   le : NatCmp2N cntRep (E (sym "lean_nat_big_le")) fun a b => decide (a ≤ b)
   word : WordSpecC (E (sym "lean_big_usize_to_nat"))
   ovf : OvfSpecC (E (sym "lean_nat_overflow_mul"))
-  pow : FnC2 (E (sym "lean_nat_pow")) (fun _ _ => True) (· ^ ·)
-  shiftl : FnC2 (E (sym "lean_nat_shiftl")) (fun _ _ => True) (· <<< ·)
   shiftr : FnC2 (E (sym "lean_nat_big_shiftr")) (fun _ _ => True) (· >>> ·)
   bit : ∀ o : BitOp, FnC2 (E (sym o.big)) Big2 o.sem
-  gcd : FnC2 (E (sym "lean_nat_gcd")) (fun _ _ => True) Nat.gcd
-  log2 : NatBox1N cntRep (E (sym "lean_nat_log2")) Nat.log2
+  /-- The linked primitives, of any arity. -/
+  calls : ∀ e ∈ natCalls, FnCN (E (sym e.sym)) e.ar e.f
 
 variable {T : MTy → TypeAttr} {W : Wrapper}
 
@@ -47,7 +45,7 @@ theorem FnM2.wrap (hW : W.Ok) {fn : MFunc} {f : Ext} {w : Bool} (h : FnM2 f w) :
 theorem rtSpec_cntRuntime (hW : W.Ok)
     (hTi : ∀ w, ∃ sg : IntegerType.Signedness, (T (.i w)).val = .integerType ⟨w, sg⟩)
     (hTp : ∃ pa : LLVM.PointerType, (T .ptr).val = .llvmPointerType pa) (F : Nat)
-    {K : CallOracle} (hK : KernelRuns K) : RtSpec (cntRuntime W T F K) := by
+    {K : CallOracle} (hK : KernelRuns K) (hA : ArrRuns K) : RtSpec (cntRuntime W T F K) := by
   obtain ⟨sg, hT⟩ := hTi 64
   obtain ⟨sg32, hT32⟩ := hTi 32
   obtain ⟨pa, hP⟩ := id hTp
@@ -59,7 +57,7 @@ theorem rtSpec_cntRuntime (hW : W.Ok)
       W f (runFuncCFG T (lowRuntimeC W T F K) F f) := fun f hf => by
     unfold cntRuntime
     rw [layer_none _ _ _ _ ((show ∀ f ∈ bigFnsC, ∀ g ∈ glFnsC, f.name ≠ g.name by decide) f hf), big f hf]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun o => ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun o => ?_, cntRuntime_calls hW hTi hTp F hK hA⟩
   · exact fn Mpn.addFn (by simp [bigFnsC]) ▸ (addFn_specC hM.limb F).wrap hW
   · exact fn subFnC (by simp [bigFnsC]) ▸ (subFnC_spec hM.limb F).wrap hW
   · unfold cntRuntime bigRuntimeC
@@ -71,20 +69,10 @@ theorem rtSpec_cntRuntime (hW : W.Ok)
   · exact fn leFn (by simp [bigFnsC]) ▸ (leFn_specC hC.cmp F).wrap hW
   · exact fn ofWordFnC (by simp [bigFnsC]) ▸ (ofWordFnC_spec hM.limb.alloc hM.limb.nat F).wrap hW
   · exact fn ovfMulFnC (by simp [bigFnsC]) ▸ (ovfMulFnC_spec hM hC.limbsMul F).wrap hW
-  · exact fn powFnC (by simp [bigFnsC]) ▸ (powFnC_spec hM hC.bigMul hC.drop hC.dropSame F).wrap hW
-  · exact fn shiftlFn (by simp [bigFnsC]) ▸ (shiftlFn_specC hM F).wrap hW
   · exact fn shiftrFnC (by simp [bigFnsC]) ▸ (shiftrFnC_spec hM F).wrap hW
   · have h := fn o.fn (by cases o <;> simp [bigFnsC, BitOp.fn])
     rw [o.fn_name] at h
     rw [h]
     exact (bitFn_specC hM o F).wrap hW
-  · rw [show cntRuntime W T F K (sym "lean_nat_gcd") = W gcdFnC (runFuncCFG T (bigRuntimeC W T F K) F gcdFnC) from
-      layer_mem W T F _ glFnsC_names (f := gcdFnC) (by simp [glFnsC])]
-    refine (gcdFnC_spec ?_ ?_ ?_ ?_ F).wrap hW
-    · exact big Mpn.addFn (by simp [bigFnsC]) ▸ (addFn_specC hM.limb F).wrap hW
-    · exact big shiftlFn (by simp [bigFnsC]) ▸ (shiftlFn_specC hM F).wrap hW
-    · exact big bigModFnC (by simp [bigFnsC]) ▸ (divModFnC_all hT hT32 hC.div _ false F).wrap hW
-    · unfold bigRuntimeC; rw [layer_none _ _ _ _ (by decide)]; exact hC.drop
-  · exact fn log2Fn (by simp [bigFnsC]) ▸ (log2Fn_specC hT hP hM hC.div.clz F).wrap hW
 
 end PureVeir.Proof.Mpn.Cnt

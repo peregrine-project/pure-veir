@@ -1,6 +1,6 @@
 import PureVeirTest.MainNonVacuity
 import PureVeir.Proof.ReuseInv.ResetTEq
-import PureVeir.Proof.ReuseInv.ReuseD
+import PureVeir.Proof.ReuseInv.HeaderD
 
 /-!
 # The routes with the reset to a token and with the releasing reuse
@@ -14,7 +14,7 @@ objects (`RCB.reuseCI`). After the RC pass the two declarations still return the
 constructor of the fields. Every register name of the two literals is defined once.
 
 With `rrd` (the reuse that releases the old fields) the module contains `_rcb_reuse.1.1`, equal to
-`inlineDec (reuseLitD 1 1)`, and no reset; the λpure value is again that of the program without
+`inlineDec (reuseLitDH 1 1)` (the reuse that compares the number of fields in the header), and no reset; the λpure value is again that of the program without
 reset/reuse up to the constructor information.
 -/
 
@@ -93,7 +93,7 @@ def fnOfD (s : String) : Option MFunc :=
   | .error _ => none
 
 #guard (RCB.rrProg (IProg.ofDecls dsRec) [rootRec] false true).2 == [(1, some 1)]
-#guard (fnOfD (mangle (nameStr (RCB.reuseName 1 1)))).map (· == inlineDec (reuseLitD 1 1)) == some true
+#guard (fnOfD (mangle (nameStr (RCB.reuseName 1 1)))).map (· == inlineDec (reuseLitDH 1 1)) == some true
 #guard (fnOfD (mangle (nameStr (RCB.resetTName 1)))).isNone
 #guard (fnOfD (mangle (nameStr (RCB.resetName 1)))).isNone
 
@@ -103,6 +103,6 @@ def fnOfD (s : String) : Option MFunc :=
   | _, _ => false)
 
 #guard (List.range 4).all fun t => (List.range 9).all fun n =>
-  (defsOf (reuseLitD t n)).Nodup && (defsOf (inlineDec (reuseLitD t n))).Nodup
+  (defsOf (reuseLitDH t n)).Nodup && (defsOf (inlineDec (reuseLitDH t n))).Nodup
 
 end PureVeirTest.ResetTokenRoute

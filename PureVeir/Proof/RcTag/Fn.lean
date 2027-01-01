@@ -331,7 +331,7 @@ theorem natTagLit_ref {g : Name} {fT fn : MFunc} (hT : natTagLit g = some fT) (h
   · cases hn; exact cmpT_ref T call _ _ (pr := .ule) rfl (.inr (.inr rfl)) k args m
   · cases hn; exact addT_ref T call _ k args m
   · cases hn; exact subT_ref T call _ k args m
-  · exact absurd hn (by simp [primLit, primLitU])
+  · exact absurd hn (by simp [primLit, primLitU, natCall?])
 
 end
 

@@ -38,7 +38,7 @@ function body in order, pairs the model operations with the VeIR operations of e
 A mismatch is an error naming the function, the block and the operation. This is a check of the
 printer and the parser, not a proof; `OpShaped`/`TermShaped` are what it checks, so a program
 that passes it is one for which `BlocksShaped` holds (modulo the alignment attribute of loads and
-stores, which the emitter does not print; see the report).
+stores, which the emitter does not print).
 -/
 
 namespace PureVeirTest.VeirShapeScan

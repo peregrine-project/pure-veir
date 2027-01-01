@@ -40,7 +40,9 @@ open Lean Lean.Compiler.LCNF PureVeir.Impure PureVeir.Compiler Veir Veir.Data Pu
 section
 variable [NumM] {T : MTy → TypeAttr} {fi : Nat} {fns : List (ByteArray × Nat × MFunc)}
 
-theorem decM_old (ho : NumM.old = true) : decM = decFnLit := by unfold decM; rw [if_pos ho]
+theorem decM_old (ho : NumM.old = true) : decM = decFnLit := by
+  have ha : ¬ NumM.arr = true := fun h => by have := NumM.arrOk h; rw [ho] at this; cases this
+  unfold decM; rw [if_neg ha, if_pos ho]
 
 theorem restRt_old [NumRt] (ho : NumM.old = true) (E : CallOracle) : restRt E = E := by
   funext s a m
@@ -106,7 +108,7 @@ end
 /-! ## No number objects -/
 
 /-- The mode of the leak-freedom development: the `pg_dec` of `compileProgRC`, and no number objects. -/
-def liveMode : NumM := ⟨true, .none, True, False, False, fun _ h => nomatch h⟩
+def liveMode : NumM := ⟨true, .none, True, False, False, (fun _ h => nomatch h), false, (fun h => nomatch h)⟩
 
 /-- The runtime that fails meets the contract. -/
 theorem rtCnt_fail [NumM] (N : NatRep) : RtCnt N fun _ _ _ => .fail none :=
@@ -115,9 +117,8 @@ theorem rtCnt_fail [NumM] (N : NatRep) : RtCnt N fun _ _ _ => .fail none :=
     fun _ _ _ _ _ _ _ _ _ _ _ _ => .inl ⟨_, rfl⟩, fun _ _ _ _ _ _ _ _ _ _ _ _ => .inl ⟨_, rfl⟩,
     fun _ _ _ _ _ _ _ _ _ _ _ _ => .inl ⟨_, rfl⟩, fun _ _ _ _ _ _ _ _ _ _ _ _ => .inl ⟨_, rfl⟩,
     fun _ _ _ _ => .inl ⟨_, rfl⟩, fun _ _ _ _ => .inl ⟨_, rfl⟩,
-    fun _ _ _ _ _ _ _ _ _ _ _ _ => .inl ⟨_, rfl⟩, fun _ _ _ _ _ _ _ _ _ _ _ _ => .inl ⟨_, rfl⟩,
     fun _ _ _ _ _ _ _ _ _ _ _ _ => .inl ⟨_, rfl⟩, fun _ _ _ _ _ _ _ _ _ _ _ _ _ => .inl ⟨_, rfl⟩,
-    fun _ _ _ _ _ _ _ _ _ _ _ _ => .inl ⟨_, rfl⟩, fun _ _ _ _ _ _ => .inl ⟨_, rfl⟩⟩
+    fun _ _ => cfnN_fail fun _ _ => ⟨_, rfl⟩⟩
 
 /-- **The theorem of the leak-freedom development**(`Live.rcMain_num_freed`), the same statement. -/
 theorem live_num_freed [OvfRt] {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAttr}
@@ -266,8 +267,7 @@ theorem cntMem_of_good (hz : NumM.cnt = .zero) (ht : ¬ NumM.tidy) (hns : ¬ Num
 theorem rtCnt_of_models (hz : NumM.cnt = .zero) (ht : ¬ NumM.tidy) (hns : ¬ NumM.start) {E : CallOracle}
     (hM : RtModels limbRep E) (hG : RtGoodN limbRep E) : RtCnt cntRep E := by
   have f2 : ∀ {s : String} {P : Nat → Nat → Prop} {op : Nat → Nat → Nat}, s ∈ PureVeir.Proof.RcBig.twoNames →
-      (∀ a b, P a b → (2 ^ 63 ≤ a ∨ 2 ^ 63 ≤ b) ∨ s = "lean_nat_pow" ∨ s = "lean_nat_shiftl" ∨
-        s = "lean_nat_gcd") →
+      (∀ a b, P a b → 2 ^ 63 ≤ a ∨ 2 ^ 63 ≤ b) →
       (∀ (m : MemoryState) (p q : Pointer) (a b : Nat), HeapInv m → NatObj limbRep m p.address.toNat a →
         NatObj limbRep m q.address.toNat b → P a b → OkOrFail (E (sym s) #[.addr (.val p), .addr (.val q)] m)
           fun r => PureVeir.Proof.RtAlloc m r.1 ∧ ∃ x : Pointer, r.2 = #[.addr (.val x)] ∧
@@ -287,28 +287,23 @@ theorem rtCnt_of_models (hz : NumM.cnt = .zero) (ht : ¬ NumM.tidy) (hns : ¬ Nu
     refine ⟨⟨by rw [h1]; exact hinv, .inl ⟨⟨by rw [h1]; exact Grow.refl m, fun h => absurd h ht⟩,
       fun x hx => ?_⟩⟩, h2⟩
     rw [h2] at hx; simp at hx
-  refine ⟨f2 (by decide) (fun _ _ h => .inl h) hM.add, f2 (by decide) (fun _ _ h => .inl h) hM.sub,
-    f2 (by decide) (fun _ _ h => .inl h) hM.mul, f2 (by decide) (fun _ _ h => .inl h) hM.div,
-    f2 (by decide) (fun _ _ h => .inl h) hM.mod, fc hM.eq, fc hM.lt, fc hM.le, fun m x hinv hx => ?_,
-    fun m x y hinv => ?_,
-    f2 (by decide) (fun _ _ _ => .inr (.inl rfl)) fun m p q a b h1 h2 h3 _ => hM.pow m p q a b h1 h2 h3,
-    f2 (by decide) (fun _ _ _ => .inr (.inr (.inl rfl))) fun m p q a b h1 h2 h3 _ =>
-      hM.shiftl m p q a b h1 h2 h3,
-    f2 (by decide) (fun _ _ h => .inl h) hM.shiftr,
-    fun o => f2 (by cases o <;> decide) (fun _ _ h => .inl h) (hM.bit o),
-    f2 (by decide) (fun _ _ _ => .inr (.inr (.inr rfl))) fun m p q a b h1 h2 h3 _ => hM.gcd m p q a b h1 h2 h3,
-    fun m p a hinv ha hp => ?_⟩
+  refine ⟨f2 (by decide) (fun _ _ h => h) hM.add, f2 (by decide) (fun _ _ h => h) hM.sub,
+    f2 (by decide) (fun _ _ h => h) hM.mul, f2 (by decide) (fun _ _ h => h) hM.div,
+    f2 (by decide) (fun _ _ h => h) hM.mod, fc hM.eq, fc hM.lt, fc hM.le, fun m x hinv hx => ?_,
+    fun m x y hinv => ?_, f2 (by decide) (fun _ _ h => h) hM.shiftr,
+    fun o => f2 (by cases o <;> decide) (fun _ _ h => h) (hM.bit o),
+    fun e he m xs hinv hl hx hn _ => ?_⟩
   · rcases hM.usizeToNat m x hinv hx with h | ⟨r, hr, h1, h2⟩
     · exact .inl h
     · exact .inr ⟨r, hr, cntMem_of_good hz ht hns (fun x hx => by simp at hx) h1.heap (hG.word m _ hinv hx r hr) h2⟩
   · rcases hM.overflowMul m x y hinv with h | ⟨r, hr, h1, h2⟩
     · exact .inl h
     · exact .inr ⟨r, hr, cntMem_of_good hz ht hns (fun x hx => by simp at hx) h1.heap (hG.ovf m _ _ hinv r hr) h2⟩
-  · have ha' := limb_of_arg hz ha hp
-    rcases hM.log2 m p a hinv ha' with h | ⟨r, hr, h1, h2⟩
+  · have hx' := fun x h => limb_of_arg hz (hx x h) (hn x h)
+    rcases hM.calls e he m xs hinv hl hx' with h | ⟨r, hr, h1, h2⟩
     · exact .inl h
-    · exact .inr ⟨r, hr, cntMem_of_good hz ht hns (fun x hx => by simpa using hx) h1.heap
-        (hG.log2 m p a hinv ha' r hr) h2⟩
+    · exact .inr ⟨r, hr, cntMem_of_good hz ht hns (fun x hx => mem_linkArgs.mp (List.mem_toArray.mp hx)) h1.heap
+        (hG.calls e he m xs hinv hl hx' r hr) h2⟩
 
 end
 

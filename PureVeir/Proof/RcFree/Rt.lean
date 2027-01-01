@@ -14,7 +14,8 @@ holds its digits become dead. It fails when one of them is not a live heap objec
 into one with the convention of `compileProgRCN`: arguments borrowed, the result owned. It runs `E` with
 the counts of the arguments set to 0 and gives them back after the run. Then
 * a box is returned as it is;
-* a result that is one of the arguments (`a % 0`) gets one reference more;
+* a result that is one of the arguments (`a % 0`) gets one reference more, and the run fails when the count would
+  reach `2^32`;
 * a new number gets the count 1;
 and every heap object that `E` made is dead, but the new number and its digits.
 -/
@@ -76,9 +77,12 @@ def cntRt (E : CallOracle) : CallOracle := fun s args m => do
   | [.addr (.val q)] =>
     let a := q.address.toNat
     if a % 2 = 1 then .ok (killNew b [] m3, rs)
-    else if a ∈ ps then do
-      let m4 ← setCnt m3 a (rd m a 4 + 1)
-      .ok (killNew b [] m4, rs)
+    else if a ∈ ps then
+      -- the `2^32`-th reference stops the run, as in `pg_inc`
+      if rd m a 4 + 1 < 2 ^ 32 then do
+        let m4 ← setCnt m3 a (rd m a 4 + 1)
+        .ok (killNew b [] m4, rs)
+      else .fail none
     else do
       let m4 ← setCnt m3 a 1
       .ok (killNew b [a, rd m4 (a + 24) 8] m4, rs)

@@ -12,10 +12,10 @@ import all Lean.Compiler.LCNF.Basic
 `simProgB` of `LinkB.lean`) and a call returns in the counted program, it returns in the source, and the two
 values are equal up to the names of constructors (`VSim`). So a number is the same number.
 
-The other direction is false without a premise on the source: `cases` selects an alternative by the tag of
-the value alone, so in a program with ill-typed data an alternative for `n` fields can be taken with an
-object of another size; there the counted program does not return, because a reset for `n` fields of that
-object has no meaning (`resetOnWrongSize` in `PureVeirTest/RcReuse/LinkEx.lean`).
+The other direction is `ret_of_source` (`RcRlink/Fwd.lean`) with `budget_of_check` (`RcRlink/FrontS.lean`), for a program
+that passes the check `fwdB`. `cases` selects an alternative by the tag of the value alone, so an alternative for `n` fields
+can be taken with an object of another size; a reset for `n` fields takes its slow path there (`resetOnOtherSize` in
+`PureVeirTest/RcReuse/LinkEx.lean`).
 -/
 
 @[expose] public section
@@ -147,14 +147,9 @@ theorem link_aux (hP : PSim ds dr ss) :
                   simp only [semF, Option.some.injEq] at hw
                   exact ⟨hlen, hw.symm⟩
                 · simp only [skArity, List.length_cons, Nat.add_right_cancel_iff] at hlen
-                  refine ⟨hlen, ?_⟩
-                  cases a' with
-                  | ctor ci1 os1 sc1 =>
-                    simp only [semF] at hw
-                    split at hw
-                    · cases hw; rfl
-                    · cases hw
-                  | _ => cases hw
+                  obtain ⟨_, _, he0, -, hw⟩ := semF_reuseD hw
+                  cases he0
+                  exact ⟨hlen, hw⟩
               obtain ⟨hl, rfl⟩ := hres
               have hl' : (us.length == ci.size) = true := by rw [listRel_length h2, hl]; simp
               refine ⟨.ctor ci us [], by simp only [h1, bind, Res.bind, hl', ite_true], ?_⟩

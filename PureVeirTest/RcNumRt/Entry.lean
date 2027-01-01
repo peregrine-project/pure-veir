@@ -1,4 +1,4 @@
-import PureVeir.Proof.RcNumRt.Code
+import PureVeir.Proof.RcNumRt.Fns
 import PureVeirTest.RcFree.Model
 import PureVeir.Proof.Mpn.BigCheck
 
@@ -20,7 +20,7 @@ namespace PureVeirTest.RcNumRt
 
 def cntMod : MModule :=
   { funcs := [allocDecl, freeExtern, kernelDecl addName, kernelDecl subName, mulDecl, kernelDecl andName,
-      kernelDecl iorName, kernelDecl xorName, shiftDecl] ++ cntFns }
+      kernelDecl iorName, kernelDecl xorName, shiftDecl] ++ PureVeir.arrCalls.map Prim.Arr.kernelDecl ++ cntFns }
 
 def envC (ctx : WfIRContext OpCode) (op : OperationPtr) : ModuleEnv ctx :=
   let M := moduleEnv ctx op

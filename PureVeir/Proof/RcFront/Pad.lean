@@ -35,13 +35,18 @@ theorem cNumPad {e : CEnt} {n : Nat} (h : CNum m e n) : CNum (padMem c Q m) e n 
       exclPad (e := { a := b, ws := [], i := j, s := s }) ho hx⟩,
     fun hs => (h.start hs).imp fun _ h => h.imp fun _ h => h.imp fun _ h => ⟨h.1, objAtPad h.2.1, h.2.2⟩⟩
 
+omit [NumM] in
+theorem cSeqPad {e : CEnt} {n : Nat} (h : CSeq m e n) : CSeq (padMem c Q m) e n :=
+  h.move (objAtPad h.obj) (objUniqPad h.uniq) (exclPad h.obj h.excl) h.count fun _ _ _ _ _ hv => hv
+
 theorem cAnyPadF {e : CEnt} {n : Nat} (h : CAny m e n) : CAny (padMem c Q m) e n := by
-  rcases h with h | h | ⟨k, h, hk⟩
+  rcases h with h | h | ⟨k, h, hk⟩ | ⟨h1, h⟩
   · exact .inl ⟨h.even, h.ne0, h.lt, h.len, h.size, objAtPad h.obj, objUniqPad h.uniq, h.count, h.tag, h.other,
       h.fields, exclPad h.obj h.excl⟩
   · exact .inr (.inl ⟨h.even, h.ne0, h.lt, h.len, h.size, objAtPad h.obj, objUniqPad h.uniq, h.count, h.tag, h.nfix,
       h.fields, exclPad h.obj h.excl⟩)
-  · exact .inr (.inr ⟨k, cNumPad h, hk⟩)
+  · exact .inr (.inr (.inl ⟨k, cNumPad h, hk⟩))
+  · exact .inr (.inr (.inr ⟨h1, cSeqPad h⟩))
 
 omit [NumM] in
 theorem persOutPadF {U : List CEnt} {p : Nat} (h : PersOut U m p) : PersOut U (padMem c Q m) p := by

@@ -22,7 +22,7 @@ namespace PureVeir.Compiler.RCB
 open Lean Lean.Compiler.LCNF PureVeir.Impure PureVeir.Compiler PureVeir.Compiler.RC
 
 /-- `rrProg` with `rrCodeF`, each declaration computed once. -/
-def rrProgF (P : IProg) (roots : List Name) (chk : Bool := false) (rrd : Bool := false) :
+def rrProgF (P : IProg) (roots : List Name) (chk : Bool := false) (rrd : RMode := false) :
     IProg × List (Nat × Option Nat) :=
   let fs := reach P roots
   let tr (d : Decl .impure) : Decl .impure :=
@@ -38,7 +38,7 @@ def rrProgF (P : IProg) (roots : List Name) (chk : Bool := false) (rrd : Bool :=
   let extra := shapes.map fun
     | (n, none) => if chk then ctorDeclRR (resetTName n) (tokenCI n) n else rrDecl (resetName n) 1
     | (n, some t) =>
-      if chk || rrd then ctorDeclRR (reuseName t n) (reuseCI t n) n
+      if chk || rrd.d then ctorDeclRR (reuseName t n) (reuseCI t n) n
       else rrDecl (reuseName t n) (n + 1)
   let dec2 (f : Name) : Option (Decl .impure) :=
     match P1.decl? f with
@@ -47,7 +47,7 @@ def rrProgF (P : IProg) (roots : List Name) (chk : Bool := false) (rrd : Bool :=
   ({ P with decl? := dec2 }, shapes)
 
 /-- **`rrProgF` is `rrProg`.** -/
-theorem rrProgF_eq (P : IProg) (roots : List Name) (chk rrd : Bool) :
+theorem rrProgF_eq (P : IProg) (roots : List Name) (chk : Bool) (rrd : RMode) :
     rrProgF P roots chk rrd = rrProg P roots chk rrd := by
   have h : ∀ (io : FVarId → Bool) (c : Code .impure),
       rrCodeF chk io (fun _ => []) rrd c = rrCode chk io (fun _ => []) rrd c :=
@@ -60,7 +60,7 @@ theorem rrProgF_eq (P : IProg) (roots : List Name) (chk rrd : Bool) :
 def rmProgF (P : IProg) (fs : List Name) : IProg × List (Nat × Nat) :=
   let tr (d : Decl .impure) : Decl .impure :=
     match d.value with
-    | .code b => { d with value := .code (rmCode #[] b) }
+    | .code b => { d with value := .code (rmCode [] b) }
     | .extern _ => d
   let dec1 (f : Name) : Option (Decl .impure) :=
     (P.decl? f).map fun d => if fs.contains f then tr d else d
@@ -156,10 +156,11 @@ theorem compileProgRCBF_eq (P : IProg) (roots : List Name) (projB bitTag : Bool)
 
 /-- `compileProgRCBR` with the fast passes, each declaration computed once per pass. -/
 def compileProgRCBRF (P : IProg) (roots : List Name) (rr alloc count : Bool) (projB : Bool := true)
-    (mask : Bool := true) (chk : Bool := false) (rrd : Bool := false) (bitTag : Bool := false) :
+    (mask : Bool := true) (chk : Bool := false) (rrd : RCB.RMode := false) (bitTag : Bool := false)
+    (tail : Bool := false) :
     Except CompileError Compiled := do
   let chk := chk && !count
-  let rrd := rrd && !count && !chk
+  let rrd : RCB.RMode := { rrd with d := rrd.d && !count && !chk }
   let (P1, shapes) := if rr then RCB.rrProgF P roots chk rrd else (P, [])
   let keep := shapes.map fun
     | (n, none) => if chk then RCB.resetTName n else RCB.resetName n
@@ -167,8 +168,8 @@ def compileProgRCBRF (P : IProg) (roots : List Name) (rr alloc count : Bool) (pr
   let S := RCB.inferBorrow P1 (roots ++ keep) projB
   let P2 := memoP (RCB.rcProgBF P1 S true projB) (RCB.reach P1 (roots ++ keep))
   let (P3, mshapes) :=
-    if rr && mask && !chk && !rrd then RCB.rmProgF P2 (RCB.reach P1 (roots ++ keep)) else (P2, [])
-  let C ← compileProg P3 roots false (bitTag := bitTag)
+    if rr && mask && !chk && !rrd.d then RCB.rmProgF P2 (RCB.reach P1 (roots ++ keep)) else (P2, [])
+  let C ← compileProg (if tail then RCB.tailProg P3 else P3) roots false (bitTag := bitTag)
   let m := C.module
   let apply ← applyFnRC P1
   let mut mine : List MFunc := []
@@ -176,7 +177,7 @@ def compileProgRCBRF (P : IProg) (roots : List Name) (rr alloc count : Bool) (pr
     match sh with
     | (n, none) => mine := (← if chk then resetFnT P1 n else resetFn P1 n) :: mine
     | (n, some t) =>
-      mine := (← if rrd then reuseFnD P1 t n else if chk then reuseFnC P1 t n
+      mine := (← if rrd.d then reuseFnD P1 t n else if chk then reuseFnC P1 t n
         else reuseFn P1 t n count) :: mine
   for (n, M) in mshapes do
     mine := (← resetMFn P1 n M) :: mine
@@ -193,9 +194,9 @@ def compileProgRCBRF (P : IProg) (roots : List Name) (rr alloc count : Bool) (pr
 
 /-- **`compileProgRCBRF` is `compileProgRCBR`.** -/
 theorem compileProgRCBRF_eq (P : IProg) (roots : List Name)
-    (rr alloc count projB mask chk rrd bitTag : Bool) :
-    compileProgRCBRF P roots rr alloc count projB mask chk rrd bitTag =
-      compileProgRCBR P roots rr alloc count projB mask chk rrd bitTag := by
+    (rr alloc count projB mask chk : Bool) (rrd : RCB.RMode) (bitTag tail : Bool) :
+    compileProgRCBRF P roots rr alloc count projB mask chk rrd bitTag tail =
+      compileProgRCBR P roots rr alloc count projB mask chk rrd bitTag tail := by
   unfold compileProgRCBRF compileProgRCBR
   simp only [memoP_eq, RCB.rcProgBF_eq, RCB.rrProgF_eq, RCB.rmProgF_eq]
   rfl
@@ -212,8 +213,8 @@ theorem compileProgRCBRF_eq (P : IProg) (roots : List Name)
   funext P roots projB bitTag; exact (compileProgRCBF_eq P roots projB bitTag).symm
 
 @[csimp] theorem compileProgRCBR_csimp : @compileProgRCBR = @compileProgRCBRF := by
-  funext P roots rr alloc count projB mask chk rrd bitTag
-  exact (compileProgRCBRF_eq P roots rr alloc count projB mask chk rrd bitTag).symm
+  funext P roots rr alloc count projB mask chk rrd bitTag tail
+  exact (compileProgRCBRF_eq P roots rr alloc count projB mask chk rrd bitTag tail).symm
 
 /-- `compileProgRCBA`, compiled with the rules above. -/
 def compileProgRCBAF (P : IProg) (roots : List Name) (projB : Bool := true) :

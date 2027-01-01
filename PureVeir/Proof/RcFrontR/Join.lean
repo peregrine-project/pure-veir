@@ -32,7 +32,7 @@ local instance liveJoin : PureVeir.Proof.RcMain.Live.LiveB := ⟨False, 0⟩
 
 export PureVeir.Proof.RcMain.Live.Reu (SOK acc_of)
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} [NumM] [LiveB]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} [NumM] [LiveB] [CntBound]
 
 variable {Φ : List MBlock → Prop}
 
@@ -40,54 +40,54 @@ variable {Φ : List MBlock → Prop}
 
 /-- **The fragment with join points and tokens** (`Live.Reu.RCFragJ`), over the heap with number objects. -/
 inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId) :
-    List JpC → Compiler.Env → IEnv → List FVarId → List FVarId → List (FVarId × Nat) →
+    List JpR → Compiler.Env → IEnv → List FVarId → List FVarId → List (FVarId × Nat) →
       List (FVarId × FVarId × Nat) → Nat → Code .impure → Prop
-  | ret (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (V : List FVarId) (B : Nat) (x : FVarId) (q : String)
+  | ret (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (V : List FVarId) (B : Nat) (x : FVarId) (q : String)
       (w : IVal) : env.vars[x]? = some (q, .obj) → ρ.find? x = some w → IVal.FirstClass w →
       RCFragJ R Pg call Y Js env ρ [x] V [] [] B (.return x)
-  | inc (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat) (x : FVarId) (N : Nat)
+  | inc (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat) (x : FVarId) (N : Nat)
       (cc pp : Bool) (k : Code .impure) (h : Purity.impure = .impure) (q : String) :
       env.vars[x]? = some (q, .obj) → (x ∈ O ∨ x ∈ V) → N ≤ B → (!cc && pp) = false →
       RCFragJ R Pg call Y Js env ρ (List.replicate N x ++ O) V W [] (B - N) k →
       RCFragJ R Pg call Y Js env ρ O V W [] B (.inc x N cc pp k h)
-  | dec (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O' V V' : List FVarId) (B : Nat) (x : FVarId) (N : Nat)
+  | dec (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O' V V' : List FVarId) (B : Nat) (x : FVarId) (N : Nat)
       (cc pp : Bool) (o : Option Nat) (k : Code .impure) (h : Purity.impure = .impure) (q : String) :
       env.vars[x]? = some (q, .obj) → (∀ y ∈ V', y ∈ O') → RCFragJ R Pg call Y Js env ρ O' V' W [] (B + N) k →
       RCFragJ R Pg call Y Js env ρ (List.replicate N x ++ O') V W [] B (.dec x N cc pp o k h)
-  | oproj (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat) (d : LetDecl .impure)
+  | oproj (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat) (d : LetDecl .impure)
       (k : Code .impure) (i : Nat) (x : FVarId) (q : String) (ci : CtorInfo) (objs : List IVal)
       (sc : List (Nat × Nat)) (w : IVal) :
       d.value = .oproj i x → rtyOf d.type = .ok .obj → env.vars[x]? = some (q, .obj) →
-      ρ.find? x = some (.ctor ci objs sc) → ci.cidx < 245 → objs[i]? = some w → IVal.FirstClass w →
+      ρ.find? x = some (.ctor ci objs sc) → ci.cidx < 245 → CtorPlain R ci → objs[i]? = some w → IVal.FirstClass w →
       (x ∈ O ∨ x ∈ V) → d.fvarId ∉ O → d.fvarId ∉ V → (d.fvarId ∈ Y → x ∈ Y) → d.fvarId ∉ W.map Prod.fst →
       (∀ r, RCFragJ R Pg call Y Js { env with vars := env.vars.insert d.fvarId (r, .obj) }
         ((d.fvarId, w) :: ρ) O (d.fvarId :: V) W [] B k) →
       RCFragJ R Pg call Y Js env ρ O V W [] B (.let d k)
   /-- `cases` with a derivation of the taken alternative only; the generator's output for the
       other alternatives has the structure of every code (`genCode_struct`). -/
-  | casesT (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
+  | casesT (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
       (cs : Cases .impure) (q : String) (ci : CtorInfo) (os : List IVal) (sc : List (Nat × Nat))
       (code₀ : Code .impure) :
-      env.vars[cs.discr]? = some (q, .obj) → ρ.find? cs.discr = some (.ctor ci os sc) → ci.cidx < 245 →
+      env.vars[cs.discr]? = some (q, .obj) → ρ.find? cs.discr = some (.ctor ci os sc) → ci.cidx < 245 → CtorPlain R ci →
       (∀ (j k : Nat), (cs.alts[j]?.bind ctorTag?) = some k → k < 2 ^ 64) →
       altForTag cs.alts.toList ci.cidx = some code₀ → (cs.discr ∈ O ∨ cs.discr ∈ V) →
       RCFragJ R Pg call Y Js env ρ O V W [] B code₀ →
       RCFragJ R Pg call Y Js env ρ O V W [] B (.cases cs)
-  | perm (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat))
+  | perm (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat))
       (Z : List (FVarId × FVarId × Nat)) (O O' V : List FVarId) (B : Nat) (c : Code .impure) :
       O.Perm O' → RCFragJ R Pg call Y Js env ρ O' V W Z B c → RCFragJ R Pg call Y Js env ρ O V W Z B c
-  | ctor (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (xs O V : List FVarId) (B : Nat) (d : LetDecl .impure)
+  | ctor (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (xs O V : List FVarId) (B : Nat) (d : LetDecl .impure)
       (k : Code .impure) (ci : CtorInfo) (args : Array (Arg .impure)) (vs : List IVal) :
       d.value = .ctor ci args → rtyOf d.type = .ok .obj → args.toList = xs.map Arg.fvar →
       ListRel (fun x v => ρ.find? x = some v ∧ IVal.FirstClass v) xs vs →
       (∀ x ∈ xs, ∃ q, env.vars[x]? = some (q, .obj)) → xs.length = ci.size → ci.cidx < 245 →
-      ci.size < 256 → 0 < ci.size → ci.usize = 0 → ci.ssize = 0 → d.fvarId ∉ O → d.fvarId ∉ V → d.fvarId ∉ Y → d.fvarId ∉ W.map Prod.fst →
+      ci.size < 256 → 0 < ci.size → ci.usize = 0 → ci.ssize = 0 → CtorPlain R ci → d.fvarId ∉ O → d.fvarId ∉ V → d.fvarId ∉ Y → d.fvarId ∉ W.map Prod.fst →
       1 ≤ B →
       (∀ r, RCFragJ R Pg call Y Js (ctorEnv env d.fvarId r ci) ((d.fvarId, .ctor ci vs []) :: ρ)
         (d.fvarId :: O) V W [] (B - 1) k) →
       RCFragJ R Pg call Y Js env ρ (xs ++ O) V W [] B (.let d (RC.mkInit d.fvarId
         (RC.initWord ci.cidx ci.size (ctorBytes ci.size ci.usize ci.ssize)) k))
-  | pap (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (xs O V : List FVarId) (B : Nat) (d : LetDecl .impure)
+  | pap (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (xs O V : List FVarId) (B : Nat) (d : LetDecl .impure)
       (k : Code .impure) (f : Name) (fd : Decl .impure) (ps : List RTy) (rt : RTy)
       (args : Array (Arg .impure)) (vs : List IVal) :
       d.value = .pap f args → rtyOf d.type = .ok .obj → SigT Pg f fd ps rt →
@@ -101,14 +101,14 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
       RCFragJ R Pg call Y Js env ρ (xs ++ O) V W [] B (.let d (RC.mkInit d.fvarId
         (RC.initWord cloTag 0 (cloObjOff args.size)) k))
   /-- A borrowed variable is made accessible: its address is held by the caller. -/
-  | access (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
+  | access (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
       (c : Code .impure) (y : FVarId) (q : String) (v : IVal) :
       y ∈ Y → env.vars[y]? = some (q, .obj) → ρ.find? y = some v → IVal.FirstClass v →
       RCFragJ R Pg call Y Js env ρ O (y :: V) W [] B c → RCFragJ R Pg call Y Js env ρ O V W [] B c
   /-- A call with the flags `fl` of the callee: the references of the arguments with flag `true`
       move; each other argument stays owned by the caller, or is a borrowed variable. The
       continuation is derived for the call's results only. -/
-  | callB (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (xs O V V' : List FVarId) (B : Nat) (Bf : List IVal → Nat)
+  | callB (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (xs O V V' : List FVarId) (B : Nat) (Bf : List IVal → Nat)
       (Pre : List IVal → Prop) (Bk : Nat)
       (d : LetDecl .impure) (k : Code .impure) (f : Name) (args : Array (Arg .impure))
       (vs : List IVal) (fd : Decl .impure) (ps : List RTy) (fl : List Bool) :
@@ -124,7 +124,7 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
         (d.fvarId :: O) V' W [] Bk k) →
       RCFragJ R Pg call Y Js env ρ (selT fl xs ++ O) V W [] B (.let d k)
   /-- `app` with the continuation derived for the application's results only. -/
-  | appR (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V V' : List FVarId) (B : Nat)
+  | appR (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V V' : List FVarId) (B : Nat)
       (Bf : IVal → IVal → Nat) (Pre : IVal → IVal → Prop) (Bk : Nat) (d : LetDecl .impure)
       (k : Code .impure) (h x : FVarId) (vh vx : IVal) :
       d.value = .fvar h #[.fvar x] → rtyOf d.type = .ok .obj →
@@ -137,28 +137,28 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
         { env with vars := env.vars.insert d.fvarId (r, .obj) } ((d.fvarId, w) :: ρ)
         (d.fvarId :: O) V' W [] Bk k) →
       RCFragJ R Pg call Y Js env ρ (h :: x :: O) V W [] B (.let d k)
-  | lit (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat) (d : LetDecl .impure)
+  | lit (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat) (d : LetDecl .impure)
       (k : Code .impure) (n : Nat) :
       d.value = .lit (.nat n) → n < 2 ^ 63 → rtyOf d.type = .ok .obj → d.fvarId ∉ O → d.fvarId ∉ V → d.fvarId ∉ Y → d.fvarId ∉ W.map Prod.fst →
       1 ≤ B →
       (∀ r, RCFragJ R Pg call Y Js { env with vars := env.vars.insert d.fvarId (r, .obj) }
         ((d.fvarId, .num n) :: ρ) (d.fvarId :: O) V W [] (B - 1) k) →
       RCFragJ R Pg call Y Js env ρ O V W [] B (.let d k)
-  | erased (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat) (d : LetDecl .impure)
+  | erased (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat) (d : LetDecl .impure)
       (k : Code .impure) :
       d.value = .erased → rtyOf d.type = .ok .obj → d.fvarId ∉ O → d.fvarId ∉ V → d.fvarId ∉ Y → d.fvarId ∉ W.map Prod.fst → 1 ≤ B →
       (∀ r, RCFragJ R Pg call Y Js { env with vars := env.vars.insert d.fvarId (r, .obj) }
         ((d.fvarId, .erased) :: ρ) (d.fvarId :: O) V W [] (B - 1) k) →
       RCFragJ R Pg call Y Js env ρ O V W [] B (.let d k)
-  | ctor0 (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat) (d : LetDecl .impure)
+  | ctor0 (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat) (d : LetDecl .impure)
       (k : Code .impure) (ci : CtorInfo) (args : Array (Arg .impure)) :
       d.value = .ctor ci args → rtyOf d.type = .ok .obj → args.size = ci.size →
-      (ci.size == 0 && ci.usize == 0 && ci.ssize == 0) = true → ci.cidx < 2 ^ 63 →
+      (ci.size == 0 && ci.usize == 0 && ci.ssize == 0) = true → ci.cidx < 2 ^ 63 → CtorPlain R ci →
       d.fvarId ∉ O → d.fvarId ∉ V → d.fvarId ∉ Y → d.fvarId ∉ W.map Prod.fst → 1 ≤ B →
       (∀ r, RCFragJ R Pg call Y Js (ctorEnv env d.fvarId r ci) ((d.fvarId, .ctor ci [] []) :: ρ)
         (d.fvarId :: O) V W [] (B - 1) k) →
       RCFragJ R Pg call Y Js env ρ O V W [] B (.let d k)
-  | slit (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
+  | slit (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
       (d : LetDecl .impure) (k : Code .impure) (l : LitValue) (n w : Nat) :
       d.value = .lit l → litUInt l = some (n, w) → rtyOf d.type = .ok (.u w) → d.fvarId ∉ O →
       d.fvarId ∉ V → d.fvarId ∉ Y → d.fvarId ∉ W.map Prod.fst →
@@ -166,7 +166,7 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
         ((d.fvarId, .num n) :: ρ) O V W [] B k) →
       RCFragJ R Pg call Y Js env ρ O V W [] B (.let d k)
   /-- `scases` with a derivation of the taken alternative only (`RCFragJ.casesT`). -/
-  | scasesT (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
+  | scasesT (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
       (cs : Cases .impure) (q : String) (w kv : Nat) (code₀ : Code .impure) :
       env.vars[cs.discr]? = some (q, .u w) → ρ.find? cs.discr = some (.num kv) →
       (∀ (j k : Nat), (cs.alts[j]?.bind ctorTag?) = some k → k < 2 ^ w) →
@@ -175,7 +175,7 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
       RCFragJ R Pg call Y Js env ρ O V W [] B (.cases cs)
   /-- `cases` on a number, with a derivation of the taken alternative only: the tag that the emitted code reads
       selects the same alternative as the number. -/
-  | casesN (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
+  | casesN (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
       (cs : Cases .impure) (q : String) (kv : Nat) (code₀ : Code .impure) :
       env.vars[cs.discr]? = some (q, .obj) → ρ.find? cs.discr = some (.num kv) →
       (∀ (j k : Nat), (cs.alts[j]?.bind ctorTag?) = some k → k < 2 ^ 64) →
@@ -184,7 +184,7 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
       RCFragJ R Pg call Y Js env ρ O V W [] B code₀ →
       RCFragJ R Pg call Y Js env ρ O V W [] B (.cases cs)
   /-- A builtin call with an object result: the arguments are read, the result is owned by `y`. -/
-  | primO (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
+  | primO (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
       (d : LetDecl .impure) (k : Code .impure) (f : Name) (args : Array (Arg .impure))
       (xs : List FVarId) (vs : List IVal) (ps : List RTy) (w : IVal) :
       d.value = .fap f args → rtyOf d.type = .ok .obj → args.toList = xs.map Arg.fvar →
@@ -197,7 +197,7 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
         ((d.fvarId, w) :: ρ) (d.fvarId :: O) V W [] (B - 1) k) →
       RCFragJ R Pg call Y Js env ρ O V W [] B (.let d k)
   /-- A builtin call with a scalar result. -/
-  | primS (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
+  | primS (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
       (d : LetDecl .impure) (k : Code .impure) (f : Name) (args : Array (Arg .impure))
       (xs : List FVarId) (vs : List IVal) (ps : List RTy) (wd : Nat) (w : IVal) :
       d.value = .fap f args → rtyOf d.type = .ok (.u wd) → args.toList = xs.map Arg.fvar →
@@ -209,7 +209,7 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
       (∀ r, RCFragJ R Pg call Y Js { env with vars := env.vars.insert d.fvarId (r, .u wd) }
         ((d.fvarId, w) :: ρ) O V W [] B k) →
       RCFragJ R Pg call Y Js env ρ O V W [] B (.let d k)
-  | jmp (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (V : List FVarId) (B : Nat) (s : JpC)
+  | jmp (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (V : List FVarId) (B : Nat) (s : JpR)
       (j : FVarId) (args : Array (Arg .impure)) (xs : List FVarId) (vs : List IVal) (ps : List RTy) :
       s ∈ Js → env.jps[j]? = some (s.l, ps) → (∀ t ∈ ps, t = .obj) → xs.length = ps.length →
       args.toList = xs.map Arg.fvar → (∀ x ∈ xs, ∃ q, env.vars[x]? = some (q, .obj)) →
@@ -217,36 +217,38 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
       ρ.find? j = some (.jp s.ρ' s.xs s.body) → s.xs.length = vs.length → s.Pre vs → s.Bj vs ≤ B →
       (∀ (z : FVarId) (q : String) (t : RTy), s.envD.vars[z]? = some (q, t) → env.vars[z]? = some (q, t)) →
       (∀ z ∈ s.own, ∃ q, s.envD.vars[z]? = some (q, .obj)) →
+      (∀ w ∈ s.ownW, ∃ q, s.envD.vars[w.1]? = some (q, .obj)) →
       (∀ x v, s.ρ'.find? x = some v → IVal.FirstClass v →
         ρ.find? x = some v ∧ ∃ e, s.envD.vars[x]? = some e) →
-      RCFragJ R Pg call Y Js env ρ (xs ++ s.own) V [] [] B (.jmp j args)
-  | jp (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
-      (d : FunDecl .impure) (k : Code .impure) (ps : List RTy) (own : List FVarId)
+      RCFragJ R Pg call Y Js env ρ (xs ++ s.own) V s.ownW [] B (.jmp j args)
+  | jp (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V : List FVarId) (B : Nat)
+      (d : FunDecl .impure) (k : Code .impure) (ps : List RTy) (own : List FVarId) (Wj : List (FVarId × Nat))
       (Bj : List IVal → Nat) (Pre : List IVal → Prop) :
       d.params.toList.mapM (fun p => rtyOf p.type) = .ok ps → (∀ t ∈ ps, t = .obj) →
-      (jpParams d).Nodup → (∀ z ∈ own, z ∉ jpParams d) → (∀ y ∈ Y, y ∉ jpParams d) →
-      (∀ l : String, RCFragJ R Pg call Y ((⟨d.fvarId, l, env, ρ, jpParams d, d.value, own, Bj, Pre⟩ : JpC) :: Js)
+      (jpParams d).Nodup → (∀ z ∈ own, z ∉ jpParams d) → (∀ w ∈ Wj, w.1 ∉ jpParams d) →
+      (∀ y ∈ Y, y ∉ jpParams d) →
+      (∀ l : String, RCFragJ R Pg call Y ((⟨⟨d.fvarId, l, env, ρ, jpParams d, d.value, own, Bj, Pre⟩, Wj⟩ : JpR) :: Js)
         { env with jps := env.jps.insert d.fvarId (l, ps) }
         ((d.fvarId, .jp ρ (jpParams d) d.value) :: ρ) O V W [] B k) →
       (∀ (names : List String) (vs : List IVal), names.length = d.params.size → Pre vs →
         RCFragJ R Pg call Y Js { env with vars := foldVars (d.params.toList.zip (names.zip ps)) env.vars }
-          (bindParams ρ (jpParams d) vs) (jpParams d ++ own) [] [] [] (Bj vs) d.value) →
+          (bindParams ρ (jpParams d) vs) (jpParams d ++ own) [] Wj [] (Bj vs) d.value) →
       RCFragJ R Pg call Y Js env ρ O V W [] B (.jp d k)
   /-- The order of the token variables does not matter. -/
-  | permW (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W W' : List (FVarId × Nat)) (O V : List FVarId)
+  | permW (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W W' : List (FVarId × Nat)) (O V : List FVarId)
       (B : Nat) (c : Code .impure) :
       W.Perm W' → RCFragJ R Pg call Y Js env ρ O V W' [] B c → RCFragJ R Pg call Y Js env ρ O V W [] B c
   /-- The facts on the projections are forgotten. -/
-  | dropZ (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat))
+  | dropZ (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat))
       (Z : List (FVarId × FVarId × Nat)) (O V : List FVarId) (B : Nat) (c : Code .impure) :
       RCFragJ R Pg call Y Js env ρ O V W [] B c → RCFragJ R Pg call Y Js env ρ O V W Z B c
   /-- A projection from an owned variable before a reset: `Z` records that `y` holds the field `i` of `x`. -/
-  | oprojZ (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat))
+  | oprojZ (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat))
       (Z : List (FVarId × FVarId × Nat)) (O V : List FVarId) (B : Nat) (d : LetDecl .impure)
       (k : Code .impure) (i : Nat) (x : FVarId) (q : String) (ci : CtorInfo) (objs : List IVal)
       (sc : List (Nat × Nat)) (w : IVal) :
       d.value = .oproj i x → rtyOf d.type = .ok .obj → env.vars[x]? = some (q, .obj) →
-      ρ.find? x = some (.ctor ci objs sc) → ci.cidx < 245 → objs[i]? = some w → IVal.FirstClass w →
+      ρ.find? x = some (.ctor ci objs sc) → ci.cidx < 245 → CtorPlain R ci → objs[i]? = some w → IVal.FirstClass w →
       x ∈ O → d.fvarId ∉ O → d.fvarId ∉ V → d.fvarId ∉ Y → d.fvarId ∉ W.map Prod.fst →
       (∀ t ∈ Z, t.1 ≠ d.fvarId ∧ t.2.1 ≠ d.fvarId) →
       (∀ r, RCFragJ R Pg call Y Js { env with vars := env.vars.insert d.fvarId (r, .obj) }
@@ -254,22 +256,22 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
       RCFragJ R Pg call Y Js env ρ O V W Z B (.let d k)
   /-- The reset of `x` with the mask `M`: the variables `zs` hold the fields in the mask and become
       owned; the result is a token variable for `n` fields. -/
-  | reset (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat))
+  | reset (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat))
       (Z : List (FVarId × FVarId × Nat)) (O V V' zs : List FVarId) (B Bk n M : Nat)
       (d : LetDecl .impure) (k : Code .impure) (f : Name) (x : FVarId) (fd : Decl .impure) (q : String)
-      (ci : CtorInfo) (os : List IVal) (v : IVal) :
+      (v₀ v : IVal) :
       d.value = .fap f #[.fvar x] → rtyOf d.type = .ok .obj → SigT Pg f fd [.obj] .obj →
-      ResetSpecC call f n M → env.vars[x]? = some (q, .obj) → ρ.find? x = some (.ctor ci os []) →
-      0 < n → ci.size = n → ci.cidx < 245 →
+      ResetSpecC call f n M → env.vars[x]? = some (q, .obj) → ρ.find? x = some v₀ → RArg n M v₀ →
+      (∀ ci os, v₀ = .ctor ci os [] → CtorPlain R ci) →
       ListRel (fun z i => (z, x, i) ∈ Z ∧ z ∈ V) zs ((List.range n).filter M.testBit) →
       SOK Y env ρ →
       (∀ y ∈ V', y ∈ O) → d.fvarId ∉ O → d.fvarId ∉ zs → d.fvarId ∉ Y → d.fvarId ∉ W.map Prod.fst →
-      zs.length + Bk ≤ B → (∃ n, callDecl Pg n f [.ctor ci os []] = .ok v) →
+      zs.length + Bk ≤ B → (∃ n, callDecl Pg n f [v₀] = .ok v) →
       (∀ r, RCFragJ R Pg call Y Js { env with vars := env.vars.insert d.fvarId (r, .obj) }
         ((d.fvarId, v) :: ρ) (zs ++ O) V' ((d.fvarId, n) :: W) [] Bk k) →
       RCFragJ R Pg call Y Js env ρ (x :: O) V W Z B (.let d k)
   /-- The reuse of the token variable `w` for a constructor with the fields `ys`. -/
-  | reuse (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (ys O V : List FVarId)
+  | reuse (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (ys O V : List FVarId)
       (B n t : Nat) (d : LetDecl .impure) (k : Code .impure) (f : Name) (args : Array (Arg .impure))
       (w : FVarId) (vw : IVal) (vs : List IVal) (fd : Decl .impure) (ps : List RTy) (ci : CtorInfo) :
       d.value = .fap f args → rtyOf d.type = .ok .obj → args.toList = (w :: ys).map Arg.fvar →
@@ -277,7 +279,7 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
       ρ.find? w = some vw → IVal.FirstClass vw →
       ListRel (fun x v => ρ.find? x = some v ∧ IVal.FirstClass v) ys vs →
       (∀ x ∈ w :: ys, ∃ q, env.vars[x]? = some (q, .obj)) → ys.length = n →
-      ci.cidx = t → ci.size = n → ci.usize = 0 → ci.ssize = 0 →
+      ci.cidx = t → ci.size = n → ci.usize = 0 → ci.ssize = 0 → CtorPlain R ci →
       SOK Y env ρ →
       d.fvarId ∉ O → d.fvarId ∉ V → d.fvarId ∉ Y → d.fvarId ∉ W.map Prod.fst → 1 ≤ B →
       (∃ n, callDecl Pg n f (vw :: vs) = .ok (.ctor ci vs [])) →
@@ -285,13 +287,13 @@ inductive RCFragJ (R : RtCtx) (Pg : IProg) (call : CallOracle) (Y : List FVarId)
         ((d.fvarId, .ctor ci vs []) :: ρ) (d.fvarId :: O) V W [] (B - 1) k) →
       RCFragJ R Pg call Y Js env ρ (ys ++ O) V ((w, n) :: W) [] B (.let d k)
   /-- A token variable that the path does not use is released. -/
-  | decTok (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V V' : List FVarId)
+  | decTok (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (W : List (FVarId × Nat)) (O V V' : List FVarId)
       (B n : Nat) (w : FVarId) (cc pp : Bool) (o : Option Nat) (k : Code .impure)
       (h : Purity.impure = .impure) (q : String) :
       env.vars[w]? = some (q, .obj) → (∀ y ∈ V', y ∈ O) → RCFragJ R Pg call Y Js env ρ O V' W [] B k →
       RCFragJ R Pg call Y Js env ρ O V ((w, n) :: W) [] B (.dec w 1 cc pp o k h)
 
-theorem CntPreZ.perm {R : RtCtx} [NoKinds R] {M : MemoryState} {env : Compiler.Env} {ρ : IEnv} [BorB]
+theorem CntPreZ.perm {R : RtCtx} [KindsK R] {M : MemoryState} {env : Compiler.Env} {ρ : IEnv} [BorB]
     {O O' V : List FVarId} {W : List (FVarId × Nat)} {Z : List (FVarId × FVarId × Nat)} {Tx : List Nat}
     {B : Nat} {bs : List MBlock} {n : Nat} {regs : Regs} {m : MemoryState}
     (h : CntPreZ R M env ρ O V W Z Tx B bs n regs m) (hp : O.Perm O') :
@@ -304,7 +306,7 @@ theorem CntPreZ.perm {R : RtCtx} [NoKinds R] {M : MemoryState} {env : Compiler.E
     exact ⟨U, hnb, L', Bw, hO', hV, (hmem.perm (hL.append_right Tx)).imp fun _ _ _ hv =>
       ⟨hv.1.sub fun x hx => hx.imp hp.mem_iff.mpr id, hv.2⟩⟩
 
-theorem CntPreZ.drop {R : RtCtx} [NoKinds R] {M : MemoryState} {env : Compiler.Env} {ρ : IEnv} [BorB]
+theorem CntPreZ.drop {R : RtCtx} [KindsK R] {M : MemoryState} {env : Compiler.Env} {ρ : IEnv} [BorB]
     {O V : List FVarId} {W : List (FVarId × Nat)} {Z : List (FVarId × FVarId × Nat)} {Tx : List Nat}
     {B : Nat} {bs : List MBlock} {n : Nat} {regs : Regs} {m : MemoryState}
     (h : CntPreZ R M env ρ O V W Z Tx B bs n regs m) : CntPreE R M env ρ O V W Tx B bs n regs m := by
@@ -321,11 +323,11 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
     (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fi + 6) decM args m)
     (hfree : FreeOK call)
     (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a (padO wo m))
-    (hret : ctx.selfRet = .obj) {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg}
+    (hret : ctx.selfRet = .obj) {R : RtCtx} [KindsK R] [CntR R] {Pg : IProg}
     (hprog : ctx.prog = Pg)
     (hloop : ctx.loop = none) (hN : ctx.applyN = false) {Tx : List Nat} {M : MemoryState}
     (hE : EntryOK BorB.G0 BorB.T0) (hTx : ∀ a ∈ BorB.T0, a ∈ Tx) :
-    ∀ {Js : List JpC} {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)}
+    ∀ {Js : List JpR} {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)}
       {Z : List (FVarId × FVarId × Nat)} {B : Nat} {c : Code .impure},
       RCFragJ R Pg call BorB.Y Js env ρ O V W Z B c → ∀ Bk,
       CTripleJ ctx T call (JpsOK R Pg M Tx T call Js) (genCode env c) (CntPreZ R M env ρ O V W Z Tx (B + Bk))
@@ -340,7 +342,7 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
   | inc Js env ρ W O V B x N cc pp k h q hq hacc hN hm _ ih =>
     intro Bk
     have e : B + Bk - N = B - N + Bk := by omega
-    refine CTripleJ.liftU fun U => sim_inc_cntJ hT fi hinc hq hacc (by omega : N ≤ B + Bk) hm ?_
+    refine CTripleJ.liftU fun U => sim_inc_cntJ hT (fun m => by rw [hcall]; exact pgAlloc_max_fail _ rfl) fi hinc hq hacc (by omega : N ≤ B + Bk) hm ?_
     rw [e]
     refine CTripleJ.conseq (ih Bk) (fun _ _ _ _ h => ⟨U, h⟩) ?_
     rintro rv m ⟨w, ⟨kf, hkf⟩, hpost⟩
@@ -353,9 +355,9 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
     refine CTripleJ.conseq (ih Bk) (fun _ _ _ _ h => ⟨U, h⟩) ?_
     rintro rv m ⟨w, ⟨kf, hkf⟩, hpost⟩
     exact ⟨w, ⟨kf + 1, by simp only [evalCode]; exact hkf⟩, hpost⟩
-  | oproj Js env ρ W O V B d k i x q ci objs sc w' hval hty hq hx htag hw hfc hacc hyO hyV hyY hyW _ ih =>
+  | oproj Js env ρ W O V B d k i x q ci objs sc w' hval hty hq hx htag hpl hw hfc hacc hyO hyV hyY hyW _ ih =>
     intro Bk
-    refine CTripleJ.liftU fun U => sim_oproj_cntJ hTp hval hty hq hx htag hw hacc hyO hyV hE hyY hyW fun r =>
+    refine CTripleJ.liftU fun U => sim_oproj_cntJ hTp hval hty hq hx htag hpl hw hacc hyO hyV hE hyY hyW fun r =>
       CTripleJ.conseq (ih r Bk) (fun _ _ _ _ h => ⟨U, h⟩) ?_
     rintro rv m ⟨w, ⟨kf, hkf⟩, hpost⟩
     refine ⟨w, ⟨kf + 2, ?_⟩, hpost⟩
@@ -364,9 +366,9 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
     have hk' := evalCode_mono Pg hkf (by simp) (Nat.le_succ kf)
     simp only [evalCode, hl]
     exact hk'
-  | casesT Js env ρ W O V B cs q ci os sc code₀ hq hx _ hw halt hacc _ ih0 =>
+  | casesT Js env ρ W O V B cs q ci os sc code₀ hq hx _ hpl hw halt hacc _ ih0 =>
     intro Bk
-    refine CTripleJ.liftU fun U => sim_cases_cntJ hT8 hq hx hw halt hacc fun j hj => ?_
+    refine CTripleJ.liftU fun U => sim_cases_cntJ hT8 hq hx hw hpl halt hacc fun j hj => ?_
     by_cases hj0 : cs.alts[j].getCode = code₀
     · rw [hj0]
       refine CTripleJ.conseq (CTripleJ.frameStatic (code₀ = code₀) (ih0 Bk))
@@ -378,12 +380,12 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
   | perm Js env ρ W Z O O' V B c hp _ ih =>
     intro Bk
     exact CTripleJ.conseq (ih Bk) (fun _ _ _ _ h => h.perm hp) (fun _ _ h => h)
-  | ctor Js env ρ W xs O V B d k ci args vs hval hty hargs hxv hxo hsz htag hsz256 hpos hus hss hyO hyV hyY hyW
+  | ctor Js env ρ W xs O V B d k ci args vs hval hty hargs hxv hxo hsz htag hsz256 hpos hus hss hpl hyO hyV hyY hyW
       hB _ ih =>
     intro Bk
     have e : B + Bk - 1 = B - 1 + Bk := by omega
     refine CTripleJ.liftU fun U => sim_ctor_cntJ hcall hval hty hargs hxv hxo hsz htag hsz256 hpos hus
-      hss hyO hyV hyY hyW (by omega : 1 ≤ B + Bk) fun r => ?_
+      hss hpl hyO hyV hyY hyW (by omega : 1 ≤ B + Bk) fun r => ?_
     rw [e]
     refine CTripleJ.conseq (ih r Bk) (fun _ _ _ _ h => h) ?_
     rintro rv m ⟨w, ⟨kf, hkf⟩, hpost⟩
@@ -486,10 +488,10 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
     have hk' := evalCode_mono Pg hkf (by simp) (Nat.le_succ kf)
     simp only [evalCode, hl, Res.bind_ok]
     exact hk'
-  | ctor0 Js env ρ W O V B d k ci args hval hty hsz h0 hc hyO hyV hyY hyW hB _ ih =>
+  | ctor0 Js env ρ W O V B d k ci args hval hty hsz h0 hc hpl hyO hyV hyY hyW hB _ ih =>
     intro Bk
     have e : B + Bk - 1 = B - 1 + Bk := by omega
-    refine CTripleJ.liftU fun U => sim_ctor0_cntJ hval hty hsz h0 hc hyO hyV hyY hyW (by omega : 1 ≤ B + Bk)
+    refine CTripleJ.liftU fun U => sim_ctor0_cntJ hval hty hsz h0 hc hpl hyO hyV hyY hyW (by omega : 1 ≤ B + Bk)
       fun r => ?_
     rw [e]
     refine CTripleJ.conseq (ih r Bk) (fun _ _ _ _ h => h) ?_
@@ -525,12 +527,12 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
       exact ⟨w', ⟨kf + 1, by simp [evalCode, hx, tagOf, halt, hkf]⟩, hpost⟩
     · exact CTripleJ.conseq (CTripleJ.of_CTriple (genCode_struct _ env _))
         (fun _ _ _ _ h => hj0 h.2) (fun _ _ h => h)
-  | jmp Js env ρ V B s j args xs vs ps hs hjp hps hlen hargs hxo hxv hρj hxl hpre hB henv hown hρ' =>
+  | jmp Js env ρ V B s j args xs vs ps hs hjp hps hlen hargs hxo hxv hρj hxl hpre hB henv hown hownW hρ' =>
     intro Bk
-    exact CTripleJ.liftU fun U => sim_jmp_cntJ hs hjp hps hlen hargs hxo hxv hρj hxl hpre hB henv hown hρ'
-  | jp Js env ρ W O V B d k ps own Bj Pre hps hpo hnd hown hjY _ _ ihk ihb =>
+    exact CTripleJ.liftU fun U => sim_jmp_cntJ hs hjp hps hlen hargs hxo hxv hρj hxl hpre hB henv hown hownW hρ'
+  | jp Js env ρ W O V B d k ps own Wj Bj Pre hps hpo hnd hown hownW hjY _ _ ihk ihb =>
     intro Bk
-    exact sim_jp_cntJ hps hpo hnd hown hjY (fun l => ihk l Bk)
+    exact sim_jp_cntJ hps hpo hnd hown hownW hjY (fun l => ihk l Bk)
       (fun names vs Bk' hn hpre => ihb names vs hn hpre Bk')
   | casesN Js env ρ W O V B cs q kv code₀ hq hx hw halt haltN hacc _ ih0 =>
     intro Bk
@@ -582,9 +584,9 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
   | dropZ Js env ρ W Z O V B c _ ih =>
     intro Bk
     exact CTripleJ.conseq (ih Bk) (fun _ _ _ _ h => h.drop) (fun _ _ h => h)
-  | oprojZ Js env ρ W Z O V B d k i x q ci objs sc w' hval hty hq hx htag hw hfc hacc hyO hyV hyY hyW hyZ _ ih =>
+  | oprojZ Js env ρ W Z O V B d k i x q ci objs sc w' hval hty hq hx htag hpl hw hfc hacc hyO hyV hyY hyW hyZ _ ih =>
     intro Bk
-    refine sim_oprojZ_cntJ hTp hval hty hq hx htag hw hfc hacc hyO hyV hyY hyW hyZ fun r =>
+    refine sim_oprojZ_cntJ hTp hval hty hq hx htag hpl hw hfc hacc hyO hyV hyY hyW hyZ fun r =>
       CTripleJ.conseq (ih r Bk) (fun _ _ _ _ h => h) ?_
     rintro rv m ⟨w, ⟨kf, hkf⟩, hpost⟩
     refine ⟨w, ⟨kf + 2, ?_⟩, hpost⟩
@@ -593,10 +595,10 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
     have hk' := evalCode_mono Pg hkf (by simp) (Nat.le_succ kf)
     simp only [evalCode, hl]
     exact hk'
-  | reset Js env ρ W Z O V V' zs B Bk' n M' d k f x fd q ci os v hval hty hsig hspec hq hx hn0 hcn htag hzs hRC
+  | reset Js env ρ W Z O V V' zs B Bk' n M' d k f x fd q v₀ v hval hty hsig hspec hq hx hv₀ hpl hzs hRC
       hV' hyO hyz hyY hyW hB hcd _ ih =>
     intro Bk
-    refine sim_resetM_cntJ (Bk := Bk' + Bk) hprog hloop hval hty hsig hspec hq hx hn0 hcn htag hzs hTx
+    refine sim_resetM_cntJ (Bk := Bk' + Bk) hprog hloop hval hty hsig hspec hq hx hv₀ hpl hzs hTx
       (fun z v _ => hRC.1 z v)
       hV' hyO hyz hyY hyW (by omega) fun r => CTripleJ.conseq (ih r Bk) (fun _ _ _ _ h => h) ?_
     rintro rv m ⟨w', ⟨kf, hkf⟩, hpost⟩
@@ -610,7 +612,7 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
     simp only [evalCode, hl, Res.bind_ok]
     exact hk'
   | reuse Js env ρ W ys O V B n t d k f args w vw vs fd ps ci hval hty hargs hsig hps hlen hspec hw hfw hxv
-      hxo hyn hci hcn hus hss hS hyO hyV hyY hyW hB hcd _ ih =>
+      hxo hyn hci hcn hus hss hpl hS hyO hyV hyY hyW hB hcd _ ih =>
     intro Bk
     have e : B + Bk - 1 = B - 1 + Bk := by omega
     have hrc : SVals vs := (SVals_iff vs).mpr fun v hv => by
@@ -619,7 +621,7 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
       have hj' : j < ys.length := by omega
       exact hS.1 _ _ (hg j hj' hj).1 (hg j hj' hj).2
     refine CTripleJ.liftU fun U => sim_reuse_cntJ hprog hloop hval hty hargs hsig hps hlen hspec hxv hxo hyn
-      hci hcn hus hss hTx hrc (fun z v _ => hS.1 z v) hyO hyV hyY hyW (by omega) fun r => ?_
+      hci hcn hus hss hpl hTx hrc (fun z v _ => hS.1 z v) hyO hyV hyY hyW (by omega) fun r => ?_
     rw [e]
     refine CTripleJ.conseq (ih r Bk) (fun _ _ _ _ h => h) ?_
     rintro rv m ⟨w', ⟨kf, hkf⟩, hpost⟩
@@ -639,12 +641,12 @@ theorem sim_frag_cntJ {wo : Arena.W} [BorB] {sg8 sg : IntegerType.Signedness} (h
     rintro rv m ⟨w', ⟨kf, hkf⟩, hpost⟩
     exact ⟨w', ⟨kf + 1, by simp only [evalCode]; exact hkf⟩, hpost⟩
 
-theorem jpsOK_nil [BorB] {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {Tx : List Nat} (bs : List MBlock) :
+theorem jpsOK_nil [BorB] {R : RtCtx} [KindsK R] {Pg : IProg} {M : MemoryState} {Tx : List Nat} (bs : List MBlock) :
     JpsOK R Pg M Tx T call [] bs := fun _ h => by cases h
 
 /-- **A declaration with join points under the counted heap**,
     for a body in the fragment with join points (`RCFragJ`, no join points around the body). -/
-theorem compileDecl_cntJ_correct {wo : Arena.W} {Y : List FVarId} {N : Bool} {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg}
+theorem compileDecl_cntJ_correct {wo : Arena.W} {Y : List FVarId} {N : Bool} {R : RtCtx} [KindsK R] [CntR R] {Pg : IProg}
     {sg8 sg : IntegerType.Signedness} (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩)
     (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩) {pa : LLVM.PointerType}
@@ -671,7 +673,7 @@ theorem compileDecl_cntJ_correct {wo : Arena.W} {Y : List FVarId} {N : Bool} {R 
     (hrel : ∀ j (h1 : j < vs.length) (h2 : j < as.length), RObj R m₀ vs[j] as[j])
     (hbor : ∀ a ∈ selF fl as, Held G Tx a)
     (hch : CHeap K U m G (selT fl as ++ Tx)) (hcl : CClosed G (selT fl as ++ Tx))
-    {Bk : Nat} (hb : total G (selT fl as ++ Tx) + (B + Bk) < 2 ^ 32) (f : Nat) :
+    {Bk : Nat} (hb : total G (selT fl as ++ Tx) + (B + Bk) < CntBound.W) (f : Nat) :
     OkOrFail (runFuncCFG T call f fn
         (as.map fun a => RuntimeValue.addr (.val ⟨UInt64.ofNat a⟩)).toArray m)
       fun r => ∃ w, (∃ kf, evalCode Pg kf (bindParams [] (declParams d) vs) body = .ok w) ∧

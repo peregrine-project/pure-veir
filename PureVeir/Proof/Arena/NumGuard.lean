@@ -29,7 +29,7 @@ open Veir Veir.Data PureVeir.Compiler PureVeir.Impure PureVeir.Proof.RcMain
 open PureVeir.Proof.NumAlloc (SameO RefU RefU.refl)
 open PureVeir.Proof.Mpn (argPtr argWord toLimbs toLimbs_lval lval Norm Writes KernelRuns Wrapper gep_ptr NatCmp2N dmOp
   digitsOff)
-open PureVeir.Proof.Mpn.Cnt (Own RetN HasCount FnC2 FnM2 WordSpecC OvfSpecC RtSpec Big2 kill kill_get kill_shape
+open PureVeir.Proof.Mpn.Cnt (Own RetN HasCount FnC2 FnCN FnM2 WordSpecC OvfSpecC RtSpec Big2 kill kill_get kill_shape
   kill_size objAt_kill kill_heapInv kill_nla ViewC natObj_viewC natObj_parity DmCase RetM ArgInc cntRuntime
   cntRuntime_freeBig baseOracleC baseOracleC_free freeBigFn ptr_two)
 open PureVeir.Proof.RcMain.Free (cntRep BigArg)
@@ -214,16 +214,17 @@ theorem rtOp2_of {P : Nat → Nat → Prop} {op : Nat → Nat → Nat} (hs : IsR
   rw [ptr_two]
   exact (h m _ _ a b hi.heap hi.nla p.address.toNat_lt q.address.toNat_lt ha hb hP).mono fun r hr => retN_inv hi hr
 
-theorem rtOp1_of {op : Nat → Nat} (hs : IsRt s) (h : PureVeir.Proof.Mpn.NatBox1N cntRep (rt s) op) :
-    RtOp1 (rtG (NInv m₀) rt s) op := by
+/-- A linked primitive of two numbers. -/
+theorem rtOp2_ofN {op : List Nat → Nat} (hs : IsRt s) (h : FnCN (rt s) 2 op) :
+    RtOp2 (rtG (NInv m₀) rt s) (fun _ _ => True) fun a b => op [a, b] := by
+  intro m p q a b ha hb _
+  exact rtG_spec hs fun hi => (h m [(p, a), (q, b)] hi.heap hi.nla rfl (by simp [ha, hb])).mono fun r hr => retN_inv hi hr
+
+/-- A linked primitive of one number. -/
+theorem rtOp1_of {op : List Nat → Nat} (hs : IsRt s) (h : FnCN (rt s) 1 op) :
+    RtOp1 (rtG (NInv m₀) rt s) fun a => op [a] := by
   intro m p a ha
-  refine rtG_spec hs fun hi => ?_
-  refine (h m p a hi.heap hi.nla ha).mono fun r hr => ?_
-  obtain ⟨m', rs⟩ := r
-  obtain ⟨h1, h2, h3⟩ := hr
-  simp only at h1 h3
-  subst h1 h3
-  exact retN_inv hi (PureVeir.Proof.Mpn.Cnt.retN_box (Own.refl hi.heap) h2 rfl)
+  exact rtG_spec hs fun hi => (h m [(p, a)] hi.heap hi.nla rfl (by simp [ha])).mono fun r hr => retN_inv hi hr
 
 theorem rtCmp2_of {rel : Nat → Nat → Bool} (hs : IsRt s) (h : NatCmp2N cntRep (rt s) rel) :
     RtCmp2 (rtG (NInv m₀) rt s) rel BigArg := by
@@ -329,14 +330,14 @@ theorem rtG_rtR {lo hi : Nat} {Comp : ByteArray → Bool} (hlh : lo < hi) (hS : 
       exact word_fun hk fun m x => rtG_spec hs fun hi => (hS.word m x hi.heap hi.nla).mono fun r hr => retN_inv hi hr
     · simp only [mRt_ovf]
       exact ovf_fun hk fun m x y => rtG_spec hs fun hi => (hS.ovf m x y hi.heap hi.nla).mono fun r hr => retN_inv hi hr
-    · simp only [mRt_pow]; exact op2_fun hk (rtOp2_of hs hS.pow)
-    · simp only [mRt_shiftl]; exact op2_fun hk (rtOp2_of hs hS.shiftl)
+    · simp only [mRt_pow]; exact op2_fun hk (rtOp2_ofN hs (hS.calls _ (List.getElem_mem (l := natCalls) (n := 0) (by decide))))
+    · simp only [mRt_shiftl]; exact op2_fun hk (rtOp2_ofN hs (hS.calls _ (List.getElem_mem (l := natCalls) (n := 1) (by decide))))
     · simp only [mRt_shiftr]; exact op2_fun hk (rtOp2_of hs hS.shiftr)
     · exact hbit .land hs
     · exact hbit .lor hs
     · exact hbit .xor hs
-    · simp only [mRt_gcd]; exact op2_fun hk (rtOp2_of hs hS.gcd)
-    · simp only [mRt_log2]; exact op1_fun hk (rtOp1_of hs hS.log2)
+    · simp only [mRt_gcd]; exact op2_fun hk (rtOp2_ofN hs (hS.calls _ (List.getElem_mem (l := natCalls) (n := 2) (by decide))))
+    · simp only [mRt_log2]; exact op1_fun hk (rtOp1_of hs (hS.calls _ (List.getElem_mem (l := natCalls) (n := 3) (by decide))))
     · simp only [mRt_free]; exact free_fun hlh hk (rtFree_of hF)
   · have hn : ¬ IsRt f := fun ⟨q, hq, he⟩ => hf q hq he
     refine ⟨none, ?_⟩

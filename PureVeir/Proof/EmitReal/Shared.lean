@@ -13,8 +13,8 @@ import all Veir.Interpreter.Memory
 The code of the route without reference counts (`compileProg … (realInc := true)`, the route of
 pass B's output) counts no reference, so a program may use an array after an update of it, while
 Lean's runtime allocates arrays with `m_rc = 1` and updates an exclusive array in place. The
-emitted function of a realised update is therefore `realIncFn`: `pg_arr_inc` (`arrIncFn`, the
-body of the owned-only `pg_inc`) on the array, then the entry point. After the increment the count word is
+emitted function of a realised update is therefore `realIncFn`: `pg_arr_inc` (`arrIncFn`: `pg_inc`
+without the test for the largest count) on the array, then the entry point. After the increment the count word is
 not `1` (`ArrShared`), so the update model's shared case applies (`UpdOk`, the runtime copies) and
 the specification needs no `Unreached`:
 
@@ -95,9 +95,34 @@ end
 section
 variable {T : MTy → TypeAttr} {call : CallOracle}
 
-/-- `pg_arr_inc` runs as the owned-only `pg_inc`: the two functions differ in their name only. -/
-theorem run_arrIncFn (k : Nat) (args : Array RuntimeValue) (m : MemoryState) :
-    runFuncCFG T call k arrIncFn args m = runFuncCFG T call k incFnLit args m := rfl
+/-- `pg_arr_inc` on an object with count 0, as `incFnLit_zero`. -/
+theorem arrIncFn_zero {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    (a : Pointer) (m : MemoryState) (f : Nat) (h : a.address.toNat % 2 = 0) (h0 : a.address.toNat ≠ 0)
+    (hs : ScalarAt m a.address.toNat 4 0) :
+    runFuncCFG T call (f + 3) arrIncFn #[.addr (.val a)] m = .ok (callMem m, #[.addr (.val a)]) := by
+  have h' : a.address.toBitVec.toNat % 2 = 0 := by simpa using h
+  simp [runFuncCFG, arrIncFn, runFrom, execOps, execOp, regs_set_apply, castSem, binopSem, Regs.int,
+    LLVM.IntPred.fromNat, blockOf, bindInto, bindArgs, LLVM.Int.and, LLVM.Int.icmp, LLVM.IntPred.eval,
+    lowbit_and, h', h, Id.run, load_depth_i32 hT h0 hs]
+
+/-- `pg_arr_inc` on an object with the count `k + 1`, as `incFnLit_count`. -/
+theorem arrIncFn_count {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    (a : Pointer) (m : MemoryState) (f : Nat) (h : a.address.toNat % 2 = 0)
+    (h0 : a.address.toNat ≠ 0) {k : Nat} (hs : ScalarAt m a.address.toNat 4 (k + 1))
+    (hk : k + 2 < 2 ^ 32) :
+    ∃ m', runFuncCFG T call (f + 4) arrIncFn #[.addr (.val a)] m =
+        .ok (m'.popFrame m.depth, #[.addr (.val a)]) ∧
+      ScalarAt m' a.address.toNat 4 (k + 2) ∧
+      SameOutside ({ m with depth := m.depth + 1 } : MemoryState) m' a.address.toNat 4 := by
+  obtain ⟨m', hst, hsc, hso⟩ := store_count (m := ({ m with depth := m.depth + 1 } : MemoryState))
+    hs h0 hk
+  rw [ptrAt_toNat] at hst
+  refine ⟨m', ?_, hsc, hso⟩
+  have h' : a.address.toBitVec.toNat % 2 = 0 := by simpa using h
+  simp [runFuncCFG, arrIncFn, runFrom, execOps, execOp, regs_set_apply, castSem, binopSem, Regs.int,
+    LLVM.IntPred.fromNat, blockOf, bindInto, bindArgs, LLVM.Int.and, LLVM.Int.icmp, LLVM.IntPred.eval,
+    lowbit_and, h', h, Id.run, load_depth_i32' hT h0 hs, ofNat32_succ_ne_zero (k := k) (by omega),
+    LLVM.Int.add, ofNat32_add_one, hst]
 
 variable {R : RtCtx} {E : REnc} {I : IntRep}
 
@@ -117,18 +142,17 @@ theorem arrInc_spec {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integ
     OkOrFail (runFuncCFG T call (f + 4) arrIncFn #[ptrV a] M) fun r =>
       r.2 = #[ptrV a] ∧ ExtendsX R E I Ts M r.1 ∧ HeapInv r.1 ∧ ArrObjAt r.1 (adr a) ps ∧
         ArrShared r.1 (adr a) := by
-  rw [run_arrIncFn]
   have h0 := arrObjAt_ne_zero hinv hobj
   have hev : a.address.toNat % 2 = 0 := hobj.1
   obtain ⟨c, hsc, hcl⟩ := hc
   cases c with
   | zero =>
-    rw [ptrV, incFnLit_zero hT a M (f + 1) hev h0 hsc]
+    rw [ptrV, arrIncFn_zero hT a M (f + 1) hev h0 hsc]
     obtain ⟨hext, hinv'⟩ := callMem_extends hinv
     exact .inr ⟨_, rfl, rfl, hext.toX R E I Ts, hinv', hobj.mono hext,
       ⟨0, hsc.mono hext, by decide⟩⟩
   | succ k =>
-    obtain ⟨m', hrun, hsc', hso⟩ := incFnLit_count hT (call := call) a M f hev h0 hsc (by omega)
+    obtain ⟨m', hrun, hsc', hso⟩ := arrIncFn_count hT (call := call) a M f hev h0 hsc (by omega)
     rw [ptrV, hrun]
     have hso' : SameOutside M m' (adr a) 4 := sameOutside_depth hso
     have hpop := extends_popFrame m' M.depth
@@ -289,6 +313,7 @@ theorem rx_box_free (hI : ∀ m b z, ¬ I.At m b z) {M m : MemoryState} {v : IVa
     rcases h3 with h3 | ⟨-, h3⟩
     · exact .int h1 h2 (.inl h3)
     · exact absurd h3 (hI _ _ _)
+  | byt _ _ _ hobj => exact absurd hobj.1 (by omega)
   | erased h1 h2 => exact .erased h1 h2
   | num h1 h2 =>
     rcases h2 with h2 | ⟨-, h2⟩
@@ -339,6 +364,9 @@ theorem countFree_arr (hI : ∀ m b z, ¬ I.At m b z) {Ts : List Nat} {M : Memor
       rcases h3 with ⟨-, h3⟩ | ⟨-, h3⟩
       · unfold intBoxWord at h3; omega
       · exact absurd h3 (hI _ _ _)
+    | byt _ _ _ hobj' =>
+      have := ScalarAt.unique_le4 (by omega) hobj'.2.1 hobj.2.1
+      simp [arrTag, bytTag] at this
     | erased _ h2 => unfold boxWord at h2; omega
     | num h1 h2 =>
       rcases h2 with ⟨-, h2⟩ | ⟨-, h2⟩

@@ -13,7 +13,7 @@ import all Init.Data.ByteArray.Extra
 /-!
 # Additions to VeIR that pure-veir uses
 
-* `pgAlloc`: the allocator `pg_alloc` as an external function;
+* `pgAlloc`: the allocator `pg_alloc` as an external function; `pgAlloc_max_fail`: a request of `2^64 - 1` bytes fails;
 * `MemoryState.llvmStore_writes`: a store is one write, if the value is not a vector;
   `not_llvmStore_writes_vec` shows that the hypothesis is needed;
 * `OperationPtr.callee?`: what a call operation calls, read off VeIR's `callOpInterface?`, and the
@@ -58,6 +58,20 @@ theorem pgAlloc_spec {args : Array RuntimeValue} {mem mem' : MemoryState}
     exact ⟨_, rfl, rfl, rfl, rfl⟩
   · cases hok
   · cases hok
+
+/-- A request of `2^64 - 1` bytes fails in every memory: no object is below address `65536`. -/
+theorem pgAlloc_max_fail (m : MemoryState) {n : BitVec 64} (hn : n.toNat = 2 ^ 64 - 1) :
+    pgAlloc #[.int 64 (.val n)] m = .fail none := by
+  have h := MemoryState.arena_le_nextBase m
+  have h0 : MemoryState.arenaSize.toNat = 65536 := rfl
+  have h1 : (UInt64.ofBitVec n).toNat = 2 ^ 64 - 1 := hn
+  have h2 : m.alloc (UInt64.ofBitVec n) none = .fail none := by
+    unfold MemoryState.alloc
+    simp only [h1]
+    split
+    · rfl
+    · omega
+  simp [pgAlloc, h2]
 
 /-! ## Stores -/
 

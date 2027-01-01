@@ -758,50 +758,6 @@ end
 section
 variable {T : MTy → TypeAttr} {call : CallOracle}
 
-/-- **The function that `resetMFn` emits, on a unique object, adds its token** to the invariant with
-    tokens (`resetMLitG_uniqueK` by `resetMFn_eq`). -/
-theorem resetMFn_uniqueK {sg8 sg : IntegerType.Signedness}
-    (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩) {sg16 : IntegerType.Signedness}
-    (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩) {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fd : Nat)
-    (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fd + 6) decFnLit args m)
-    (hfree : ∀ args m, call (sym "pg_free") args m = pgFreeModel args m)
-    {P : IProg} {n M : Nat} {fn : MFunc} (hfn : resetMFn P n M = .ok fn)
-    {U s t : List CEnt} {m : MemoryState} {Tk : List Nat} {g : CEnt} {K : List CEnt}
-    (hK : CHeapK U m (s ++ g :: t) (g.a :: Tk) K) (h1 : refs (s ++ g :: t) (g.a :: Tk) g.a = 1)
-    {tg : Nat} (htg : BytesVal m (g.a + 7) 1 tg) (h245 : tg ≠ 245)
-    (hn : g.ws.length = n) (f : Nat) :
-    OkOrFail (runFuncCFG T call (f + 2) fn #[.addr (.val ⟨UInt64.ofNat g.a⟩)] m)
-      fun r => r.2 = #[.addr (.val ⟨UInt64.ofNat g.a⟩)] ∧ ∃ m₁ G', r.1 = m₁.popFrame m.depth ∧
-        G'.Sublist (s ++ t) ∧ CHeapK U m₁ G' (selK g M true (List.range n) ++ Tk) (g :: K) := by
-  rw [resetMFn_eq] at hfn
-  cases hfn
-  exact resetMLitG_uniqueK hT8 hT hT16 hTp fd hdec hfree _ n M hK h1 htg h245 hn f
-
-end
-
-section
-variable {T : MTy → TypeAttr} {call : CallOracle}
-
-/-- **The function that `resetMFn` emits, on a shared object, keeps the tokens.** -/
-theorem resetMFn_sharedK {sg8 sg : IntegerType.Signedness}
-    (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩) {sg16 : IntegerType.Signedness}
-    (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩) {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi fd : Nat)
-    (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
-    (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fd + 6) decFnLit args m)
-    (hfree : ∀ args m, call (sym "pg_free") args m = pgFreeModel args m)
-    {P : IProg} {n M : Nat} {fn : MFunc} (hfn : resetMFn P n M = .ok fn)
-    {U G : List CEnt} {m : MemoryState} {Tk : List Nat} {g : CEnt} {K : List CEnt}
-    (hK : CHeapK U m G (g.a :: Tk) K) (hg : g ∈ G) (hcl : CClosed G (g.a :: Tk))
-    {tg : Nat} (htg : BytesVal m (g.a + 7) 1 tg) (h245 : tg ≠ 245)
-    (hb : total G (g.a :: Tk) + n < 2 ^ 32) (hn : g.ws.length = n)
-    (h2 : refs G (g.a :: Tk) g.a ≠ 1) (f : Nat) :
-    OkOrFail (runFuncCFG T call (f + 2) fn #[.addr (.val ⟨UInt64.ofNat g.a⟩)] m)
-      fun r => r.2 = #[.addr (.val (ptrAt 1))] ∧ ∃ m₁ G', r.1 = m₁.popFrame m.depth ∧
-        G'.Sublist G ∧ CHeapK U m₁ G' (selK g M true (List.range n) ++ Tk) K := by
-  rw [resetMFn_eq] at hfn
-  cases hfn
-  exact resetMLitG_sharedK hT8 hT hT16 hTp fi fd hinc hdec hfree _ n M hK hg hcl htg h245 hb hn h2 f
-
 /-- **The function that `reuseFn` emits, on a box, keeps the tokens.** -/
 theorem reuseFn_freshK (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a m)
     {P : IProg} {t : Nat} {ys : List Pointer} {fn : MFunc}
@@ -828,35 +784,6 @@ theorem CHeapK.permK {U G : List CEnt} {m : MemoryState} {T : List Nat} {K K' : 
 
 section
 variable {T : MTy → TypeAttr} {call : CallOracle}
-
-/-- **The call specification of the emitted reset**, for every shape and mask: on an object `g` of
-    the heap the call returns either `g`'s address, a new token (count `1`), or the box `0`
-    (otherwise); in both cases the fields in the mask are held outside and the tokens kept. -/
-theorem resetMFn_spec {sg8 sg : IntegerType.Signedness}
-    (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩) {sg16 : IntegerType.Signedness}
-    (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩) {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi fd : Nat)
-    (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
-    (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fd + 6) decFnLit args m)
-    (hfree : ∀ args m, call (sym "pg_free") args m = pgFreeModel args m)
-    {P : IProg} {n M : Nat} {fn : MFunc} (hfn : resetMFn P n M = .ok fn)
-    {U G : List CEnt} {m : MemoryState} {Tk : List Nat} {g : CEnt} {K : List CEnt}
-    (hK : CHeapK U m G (g.a :: Tk) K) (hg : g ∈ G) (hcl : CClosed G (g.a :: Tk))
-    {tg : Nat} (htg : BytesVal m (g.a + 7) 1 tg) (h245 : tg ≠ 245)
-    (hb : total G (g.a :: Tk) + n < 2 ^ 32) (hn : g.ws.length = n) (f : Nat) :
-    OkOrFail (runFuncCFG T call (f + 2) fn #[.addr (.val ⟨UInt64.ofNat g.a⟩)] m)
-      fun r => ∃ m₁ G', r.1 = m₁.popFrame m.depth ∧ G'.Sublist G ∧
-        ((r.2 = #[.addr (.val ⟨UInt64.ofNat g.a⟩)] ∧
-            CHeapK U m₁ G' (selK g M true (List.range n) ++ Tk) (g :: K)) ∨
-          (r.2 = #[.addr (.val (ptrAt 1))] ∧
-            CHeapK U m₁ G' (selK g M true (List.range n) ++ Tk) K)) := by
-  by_cases h1 : refs G (g.a :: Tk) g.a = 1
-  · obtain ⟨s, t, rfl⟩ := List.append_of_mem hg
-    refine (resetMFn_uniqueK hT8 hT hT16 hTp fd hdec hfree hfn hK h1 htg h245 hn f).mono ?_
-    rintro r ⟨hr, m₁, G', hpop, hsub, hch⟩
-    exact ⟨m₁, G', hpop, hsub.trans ((List.sublist_cons_self g t).append_left s), .inl ⟨hr, hch⟩⟩
-  · refine (resetMFn_sharedK hT8 hT hT16 hTp fi fd hinc hdec hfree hfn hK hg hcl htg h245 hb hn h1 f).mono ?_
-    rintro r ⟨hr, m₁, G', hpop, hsub, hch⟩
-    exact ⟨m₁, G', hpop, hsub, .inr ⟨hr, hch⟩⟩
 
 /-- **The call specification of the emitted reuse**, for every tag below 245 and number of fields
     below 256: on the box `0` or on a token with as many fields, the call returns a new counted

@@ -75,35 +75,32 @@ theorem goodRt_guard {E : CallOracle} (h : MpnG.GoodRt E) : RtGoodN limbRep (gua
       exact ⟨h1 ▸ Grow.refl _, fun x hx => by rw [h2] at hx; simp at hx⟩
     simp only [twoNames, List.mem_cons, List.not_mem_nil, or_false] at hs
     repeat' first | (rcases hs with rfl | hs) | subst hs
-    · exact f2 h.add (hab.resolve_right (by decide))
-    · exact f2 h.sub (hab.resolve_right (by decide))
+    · exact f2 h.add hab
+    · exact f2 h.sub hab
     · exact f2 (h.mul.good fun _ _ => True) trivial
     · exact f2 h.div trivial
     · exact f2 h.mod trivial
-    · exact fc h.eq (hab.resolve_right (by decide))
-    · exact fc h.lt (hab.resolve_right (by decide))
-    · exact fc h.le (hab.resolve_right (by decide))
-    · exact f2 (h.pow.good fun _ _ => True) trivial
-    · exact f2 (h.shiftl.good fun _ _ => True) trivial
+    · exact fc h.eq hab
+    · exact fc h.lt hab
+    · exact fc h.le hab
     · exact f2 (h.shiftr.good fun _ _ => True) trivial
-    · exact f2 (h.bit .land) (hab.resolve_right (by decide))
-    · exact f2 (h.bit .lor) (hab.resolve_right (by decide))
-    · exact f2 (h.bit .xor) (hab.resolve_right (by decide))
-    · exact f2 h.gcd trivial
+    · exact f2 (h.bit .land) hab
+    · exact f2 (h.bit .lor) hab
+    · exact f2 (h.bit .xor) hab
   · intro m x hinv hx r hr
     obtain ⟨hn, hr⟩ := key hr
     exact rtGood_of_ret (ok_of (h.word m x hinv hn hx) hr) fun _ h => h.elim
   · intro m x y hinv r hr
     obtain ⟨hn, hr⟩ := key hr
     exact rtGood_of_ret (ok_of (h.ovf m x y hinv hn) hr) fun _ h => h.elim
-  · intro m p a hinv ha r hr
+  · intro e he m xs hinv hl hx r hr
     obtain ⟨hn, hr⟩ := key hr
-    obtain ⟨h1, h2, h3⟩ := ok_of (h.log2 m p a hinv hn ha) hr
-    refine ⟨h1 ▸ Grow.refl _, fun x hx => .inl ?_⟩
-    rw [h3] at hx
-    simp only [argPtr, List.mem_cons, RuntimeValue.addr.injEq, List.not_mem_nil, or_false] at hx
-    cases hx
-    rw [ptrAt_address (boxWord_lt h2)]; simp only [boxWord]; omega
+    refine rtGood_of_ret (ok_of (h.calls e he m xs hinv hn hl hx) hr) fun p ⟨x, hx, hpx⟩ => ?_
+    have : p = x.1 := by
+      obtain ⟨⟨a⟩, n⟩ := x
+      cases p; simp only [Pointer.mk.injEq]; exact UInt64.toNat_inj.mp hpx
+    subst this
+    exact List.mem_toArray.mpr (List.mem_map_of_mem hx)
 
 /-! ## The runtime of a module -/
 

@@ -27,7 +27,7 @@ namespace PureVeir.Proof.RcMain.Live.Reu
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
-variable {T : MTy → TypeAttr} {call : CallOracle} [LiveB] {K : List CEnt}
+variable {T : MTy → TypeAttr} {call : CallOracle} [LiveB] [CntBound] {K : List CEnt}
 
 
 /-- **`CloSpecNC` for `n` words from the companion and the declaration**: an oracle whose
@@ -145,7 +145,7 @@ theorem applySpecC_prog {sg8 sg : IntegerType.Signedness}
       rw [← hs] at hspec
       refine ⟨cloBudget (Bf g), fun vc vx => ∃ us'', vc = .pap g us'' ∧ us''.length = (u :: us').length ∧
           Pre g (us'' ++ [vx]),
-        applySpecC_cloN hT8 hT hT16 hTp fi hinc hdec hfree happ (by simp)
+        applySpecC_cloN hT8 hT hT16 hTp (maxFails_of_pgAlloc halloc) fi hinc hdec hfree happ (by simp)
           (by have := hbig g hg; omega) (by rw [har g hg, hs]) (by rw [hPar g hg, hs]) hspec,
         ⟨u :: us', rfl, rfl, hpre⟩, ?_⟩
       rw [hle]; simp [cloBudget]

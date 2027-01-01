@@ -15,7 +15,8 @@ Beans", IFL 2019, §5; Lean's `InferBorrow` and `ExplicitRC`).
   partial application, the closure or an argument of a closure application, the returned
   variable, an argument of a `jmp` (join-point parameters are owned), an argument at an owned
   parameter of a declaration, or a variable projected from it is consumed (`let z := oproj i x`
-  with `z` consumed makes `x` owned). In a tail call of a declaration (`let z := g ys; return z`,
+  with `z` consumed makes `x` owned; if `z` is only returned, `x` stays borrowed; the
+  result of a call that can be a part of an argument counts as projected from it, see `parts`). In a tail call of a declaration (`let z := g ys; return z`,
   or `let z := g ys; jmp j z` to a join point that returns its parameter, directly or through
   another such join point), an owned argument makes the parameter of `g` owned, so that no `dec`
   follows the call (Lean's `preserveTailCall`). Entry points (`roots`) and the names of partial applications (reached
@@ -86,7 +87,7 @@ def bodyOf (P : IProg) (f : Name) : Option (Decl .impure × Code .impure) :=
 /-- The declarations with code reached from `roots` through `fap` and `pap` (a worklist bounded
     as `compileProg`'s). -/
 def reach (P : IProg) (roots : List Name) : List Name :=
-  go 100000 roots []
+  go maxNames roots []
 where
   go : Nat → List Name → List Name → List Name
   | 0, _, acc => acc.reverse
@@ -113,6 +114,10 @@ def Sig.owned (S : Sig) (f : Name) (i : Nat) : Bool :=
 
 def Sig.set (S : Sig) (f : Name) (fl : List Bool) : Sig :=
   (f, fl) :: S.filter (·.1 != f)
+
+/-- The number of `true` flags (the measure of the fixpoints). -/
+def Sig.ownedCount (S : Sig) (fs : List Name) : Nat :=
+  (fs.map fun f => ((S.flags f).getD []).countP id).sum
 
 def isObjParam (p : Param .impure) : Bool :=
   match rtyOf p.type with | .ok .obj => true | _ => false
@@ -152,14 +157,47 @@ def ownUsesLet (F : Name → Option (List Bool)) : LetValue .impure → List FVa
   | .reuse x _ _ args _ => x :: argsVars args
   | _ => []
 
-/-- The variables code consumes (with join-point parameters owned). -/
-def ownUses (F : Name → Option (List Bool)) : Code .impure → List FVarId
-  | .let d k => ownUsesLet F d.value ++ ownUses F k
-  | .jp d k => ownUses F d.value ++ ownUses F k
-  | .jmp _ args => argsVars args
-  | .cases cs => cs.alts.attach.toList.flatMap fun ⟨a, _⟩ => ownUses F a.getCode
+/-- Whether `args` is the single variable `z`. -/
+def argsIs (args : Array (Arg .impure)) (z : FVarId) : Bool :=
+  match args.toList with
+  | [Arg.fvar y] => y == z
+  | _ => false
+
+/-- Whether the join point `d` only returns its argument: its body returns its only parameter, directly or by a
+    jump to such a join point (one of `rj`). Pass B and the λpure passes leave such join points after a `cases`. -/
+def isRetJp (rj : List FVarId) (d : FunDecl .impure) : Bool :=
+  match d.params.toList, d.value with
+  | [p], .return z => z == p.fvarId
+  | [p], .jmp j args => rj.contains j && argsIs args p.fvarId
+  | _, _ => false
+
+/-- The variables that code returns: that of each `return`, and the argument of each `jmp` to a join point that only
+    returns it (`isRetJp`; `rj` has those in scope). -/
+def rets (rj : List FVarId) : Code .impure → List FVarId
+  | .let _ k => rets rj k
+  | .jp d k => rets rj d.value ++ rets (if isRetJp rj d then d.fvarId :: rj else rj) k
+  | .jmp j args => if rj.contains j then argsVars args else []
+  | .cases cs => cs.alts.attach.toList.flatMap fun ⟨a, _⟩ => rets rj a.getCode
   | .return x => [x]
-  | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ | .inc _ _ _ _ k _ | .dec _ _ _ _ _ k _ => ownUses F k
+  | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ | .inc _ _ _ _ k _ | .dec _ _ _ _ _ k _ => rets rj k
+  | _ => []
+termination_by c => sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (cases d; simp [FunDecl.value]; omega)
+    | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
+       have := Cases.sizeOf_alts_lt cs; omega)
+
+/-- The variables code consumes in another way than by returning them (with the parameters of the other join points
+    owned). -/
+def ownUses' (F : Name → Option (List Bool)) (rj : List FVarId) : Code .impure → List FVarId
+  | .let d k => ownUsesLet F d.value ++ ownUses' F rj k
+  | .jp d k => ownUses' F rj d.value ++ ownUses' F (if isRetJp rj d then d.fvarId :: rj else rj) k
+  | .jmp j args => if rj.contains j then [] else argsVars args
+  | .cases cs => cs.alts.attach.toList.flatMap fun ⟨a, _⟩ => ownUses' F rj a.getCode
+  | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ | .inc _ _ _ _ k _ | .dec _ _ _ _ _ k _ => ownUses' F rj k
   | _ => []
 termination_by c => sizeOf c
 decreasing_by
@@ -186,15 +224,8 @@ decreasing_by
     | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
        have := Cases.sizeOf_alts_lt cs; omega)
 
-/-- Whether `args` is the single variable `z`. -/
-def argsIs (args : Array (Arg .impure)) (z : FVarId) : Bool :=
-  match args.toList with
-  | [Arg.fvar y] => y == z
-  | _ => false
-
 /-- The tail calls of code: `let z := fap g ys; return z`, and `let z := fap g ys; jmp j z` to a
-    join point of `rj` (join points whose body returns their only parameter, directly or by such
-    a jump; pass B and the λpure passes leave such join points after a `cases`). -/
+    join point of `rj` (those with `isRetJp`). -/
 def tailCalls (rj : List FVarId) : Code .impure → List (Name × Array (Arg .impure))
   | .let d k =>
     (match d.value, k with
@@ -202,11 +233,7 @@ def tailCalls (rj : List FVarId) : Code .impure → List (Name × Array (Arg .im
      | .fap g ys _, .jmp j args => if rj.contains j && argsIs args d.fvarId then [(g, ys)] else []
      | _, _ => []) ++ tailCalls rj k
   | .jp d k =>
-    let ret := match d.params.toList, d.value with
-      | [p], .return z => z == p.fvarId
-      | [p], .jmp j' args => rj.contains j' && argsIs args p.fvarId
-      | _, _ => false
-    tailCalls rj d.value ++ tailCalls (if ret then d.fvarId :: rj else rj) k
+    tailCalls rj d.value ++ tailCalls (if isRetJp rj d then d.fvarId :: rj else rj) k
   | .cases cs => cs.alts.attach.toList.flatMap fun ⟨a, _⟩ => tailCalls rj a.getCode
   | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ | .inc _ _ _ _ k _ | .dec _ _ _ _ _ k _ => tailCalls rj k
   | _ => []
@@ -241,11 +268,56 @@ def borVars (projB : Bool) (S : Sig) (f : Name) (d : Decl .impure) (b : Code .im
     if isObjParam p && !S.owned f i then some p.fvarId else none
   if projB then closeFwd E (E.length + 1) ps else ps
 
-/-- One round of the inference for the declaration `f`: the parameters the body consumes
-    (directly or through a projection) become owned. -/
-def ownRound (P : IProg) (S : Sig) (f : Name) (d : Decl .impure) (b : Code .impure) : List Bool :=
-  let E := projs b
-  let own := closeBack E (E.length + 1) (ownUses (paramFlagsB P S) b)
+/-! ## Results that are a part of an argument -/
+
+/-- The pairs `(z, y)` of `let z := fap g ys` in code with `y` at a parameter of `g` that `R` marks: `z` can be a part of
+    `y`. -/
+def resEdges (R : Name → Option (List Bool)) : Code .impure → List (FVarId × FVarId)
+  | .let d k => (match d.value with
+      | .fap g ys _ => match R g with
+        | some fl => (flaggedVars fl ys).map fun y => (d.fvarId, y)
+        | none => []
+      | _ => []) ++ resEdges R k
+  | .jp d k => resEdges R d.value ++ resEdges R k
+  | .cases cs => cs.alts.attach.toList.flatMap fun ⟨a, _⟩ => resEdges R a.getCode
+  | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ | .inc _ _ _ _ k _ | .dec _ _ _ _ _ k _ => resEdges R k
+  | _ => []
+termination_by c => sizeOf c
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (cases d; simp [FunDecl.value]; omega)
+    | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
+       have := Cases.sizeOf_alts_lt cs; omega)
+
+/-- One round of `parts`, callees first (`reach` has them behind their callers). -/
+def partRound (P : IProg) (fs : List Name) (R : Sig) : Sig :=
+  fs.foldr (fun f R => match bodyOf P f with
+    | some (d, b) =>
+      let E := projs b ++ resEdges R.flags b
+      let r := closeBack E (E.length + 1) (rets [] b)
+      R.set f (d.params.toList.map fun p => r.contains p.fvarId)
+    | none => R) R
+
+/-- **The parameters of which a function can return a part** (or the parameter itself), for the functions `fs`: a fixpoint
+    from no parameter, with at most `n` rounds. It does not depend on the ownership flags. -/
+def parts (P : IProg) (fs : List Name) : Nat → Sig → Sig
+  | 0, R => R
+  | n + 1, R =>
+    let R' := partRound P fs R
+    if R'.ownedCount fs == R.ownedCount fs then R' else parts P fs n R'
+
+/-- One round of the inference for the declaration `f`: the parameters that the body returns, and those that it consumes
+    in another way, directly or through a projection, become owned. A projection that is only returned does not make
+    its object owned: `rcCodeB` gives it one `inc` at the `return`. So a loop that returns an element of a list
+    does not count the cells.
+    `R` (from `parts`): if the body consumes the result `z` of a call that can be a part of the argument `y`, then `y` is
+    consumed too. So `y` is owned and has its `dec` after the call, before `z` is used: if `y` was the only owner of `z`,
+    then `z` can be changed in place. With a borrowed `y` it would be shared. -/
+def ownRound (P : IProg) (R S : Sig) (f : Name) (d : Decl .impure) (b : Code .impure) : List Bool :=
+  let E := projs b ++ resEdges R.flags b
+  let own := closeBack E (E.length + 1) (ownUses' (paramFlagsB P S) [] b) ++ rets [] b
   d.params.toList.zipIdx.map fun (p, i) => S.owned f i || own.contains p.fvarId
 
 /-- The tail-call rule for the body of `f`: an owned object argument of a tail call of a
@@ -264,16 +336,12 @@ def tailRound (projB : Bool) (P : IProg) (S : Sig) (f : Name) (d : Decl .impure)
     | none => S) S
 
 /-- One round over all declarations. -/
-def round (projB : Bool) (P : IProg) (fs : List Name) (keep : List Name) (S : Sig) : Sig :=
+def round (projB : Bool) (P : IProg) (R : Sig) (fs : List Name) (keep : List Name) (S : Sig) : Sig :=
   fs.foldl (fun S f =>
     if keep.contains f then S else
     match bodyOf P f with
-    | some (d, b) => tailRound projB P (S.set f (ownRound P S f d b)) f d b
+    | some (d, b) => tailRound projB P (S.set f (ownRound P R S f d b)) f d b
     | none => S) S
-
-/-- The number of owned flags (the measure of the fixpoint). -/
-def Sig.ownedCount (S : Sig) (fs : List Name) : Nat :=
-  (fs.map fun f => ((S.flags f).getD []).countP id).sum
 
 /-- **Borrow inference**: the fixpoint of `round` from all parameters borrowed, except the entry
     points `roots` and the names of partial applications. `projB`: the choice of `rcCodeB` for the
@@ -287,13 +355,13 @@ def inferBorrow (P : IProg) (roots : List Name) (projB : Bool := true) : Sig :=
     | some (d, _) => some (f, d.params.toList.map fun _ => keep.contains f)
     | none => none
   let n := (fs.map fun f => match bodyOf P f with | some (d, _) => d.params.size | none => 0).sum
-  go fs keep (n + 2) S0
+  go (parts P fs (n + 2) []) fs keep (n + 2) S0
 where
-  go (fs keep : List Name) : Nat → Sig → Sig
+  go (R : Sig) (fs keep : List Name) : Nat → Sig → Sig
   | 0, S => S
   | k + 1, S =>
-    let S' := round projB P fs keep S
-    if S'.ownedCount fs == S.ownedCount fs then S' else go fs keep k S'
+    let S' := round projB P R fs keep S
+    if S'.ownedCount fs == S.ownedCount fs then S' else go R fs keep k S'
 
 /-! ## The insertion with borrowed variables -/
 

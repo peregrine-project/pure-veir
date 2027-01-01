@@ -22,7 +22,7 @@ namespace PureVeir.Proof.RcMain.Live.Reu.Gap
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF PureVeir.Proof.Arena
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [LiveB] [PadC]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [LiveB] [PadC] [CntBound]
 
 section
 variable [BorB]
@@ -89,7 +89,7 @@ theorem sim_ctor_cntJ (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a (p
       ListRel (VarAddr env regs₀) xs Lxs ∧ ListRel (VarAddr env regs₀) O L' ∧
       ListRel (VarAddr env regs₀) V Bw ∧ CountViewD (U.map CEnt.a) D m₀ m₁ ∧ HeapInv m₀ ∧
       VS R M (xs ++ O) V W env ρ regs₀ K G m₀ ∧ CHeap K U m₁ G (Lxs ++ (L' ++ Tx)) ∧
-      CClosed G (Lxs ++ (L' ++ Tx)) ∧ total G (Lxs ++ (L' ++ Tx)) + B < 2 ^ 32 ∧
+      CClosed G (Lxs ++ (L' ++ Tx)) ∧ total G (Lxs ++ (L' ++ Tx)) + B < CntBound.W ∧
       (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (Lxs ++ (L' ++ Tx)) ++ G.flatMap CEnt.ws)
     let Mid : String → Nat → Regs → MemoryState → Prop := fun r n regs m => ∃ qs : List Pointer,
       (n₀ ≤ n ∧ OldName n r ∧ AgreeBelow n₀ regs₀ regs ∧
@@ -213,7 +213,7 @@ theorem sim_ctor_cntJ (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a (p
         hch', hcl', ?_, ?_⟩
       · have htot' := htot
         change total _ (P.address.toNat :: (L' ++ Tx)) = _ at htot'
-        change total _ (P.address.toNat :: (L' ++ Tx)) + (B - 1) < 2 ^ 32
+        change total _ (P.address.toNat :: (L' ++ Tx)) + (B - 1) < CntBound.W
         rw [htot']; omega
       · intro p hp
         rcases hBw p hp with h1 | h1
@@ -289,7 +289,7 @@ theorem sim_pap_cntJ (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a (pa
       ListRel (VarAddr env regs₀) xs Lxs ∧ ListRel (VarAddr env regs₀) O L' ∧
       ListRel (VarAddr env regs₀) V Bw ∧ CountViewD (U.map CEnt.a) D m₀ m₁ ∧ HeapInv m₀ ∧
       VS R M (xs ++ O) V W env ρ regs₀ K G m₀ ∧ CHeap K U m₁ G (Lxs ++ (L' ++ Tx)) ∧
-      CClosed G (Lxs ++ (L' ++ Tx)) ∧ total G (Lxs ++ (L' ++ Tx)) + B < 2 ^ 32 ∧
+      CClosed G (Lxs ++ (L' ++ Tx)) ∧ total G (Lxs ++ (L' ++ Tx)) + B < CntBound.W ∧
       (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (Lxs ++ (L' ++ Tx)) ++ G.flatMap CEnt.ws)
     let Mid : String → Nat → Regs → MemoryState → Prop := fun r n regs m => ∃ qs : List Pointer,
       (n₀ ≤ n ∧ OldName n r ∧ AgreeBelow n₀ regs₀ regs ∧
@@ -428,7 +428,7 @@ theorem sim_pap_cntJ (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a (pa
           (listRel_imp_mem hLO fun z hz p h => h.let (hyO' z hz) hnb hag'),
         listRel_imp_mem hV fun z hz p h => h.let (hyV' z hz) hnb hag',
         m₀', _, e :: G, K, hv'', hinv', hvsn, hch', hcl', ?_, ?_⟩
-      · change total (e :: G) (P.address.toNat :: (L' ++ Tx)) + (B - 1) < 2 ^ 32
+      · change total (e :: G) (P.address.toNat :: (L' ++ Tx)) + (B - 1) < CntBound.W
         rw [htot]; omega
       · intro p hp
         rcases hBw p hp with h1 | h1
@@ -462,7 +462,7 @@ theorem sim_frag_cntJ [BorB] {sg8 sg : IntegerType.Signedness} (hT8 : (T (.i 8))
     (hprog : ctx.prog = Pg)
     (hloop : ctx.loop = none) (hN : ctx.applyN = false) {Tx : List Nat} {M : MemoryState}
     (hE : EntryOK BorB.G0 BorB.T0) (hTx : ∀ a ∈ BorB.T0, a ∈ Tx) :
-    ∀ {Js : List JpC} {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)}
+    ∀ {Js : List JpR} {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)}
       {Z : List (FVarId × FVarId × Nat)} {B : Nat} {c : Code .impure},
       RCFragJ R Pg call BorB.Y Js env ρ O V W Z B c → ∀ Bk,
       CTripleJ ctx T call (JpsOK R Pg M Tx T call Js) (genCode env c) (CntPreZ R M env ρ O V W Z Tx (B + Bk))
@@ -477,7 +477,7 @@ theorem sim_frag_cntJ [BorB] {sg8 sg : IntegerType.Signedness} (hT8 : (T (.i 8))
   | inc Js env ρ W O V B x N cc pp k h q hq hacc hN hm _ ih =>
     intro Bk
     have e : B + Bk - N = B - N + Bk := by omega
-    refine CTripleJ.liftU fun U => sim_inc_cntJ hT fi hinc hq hacc (by omega : N ≤ B + Bk) hm ?_
+    refine CTripleJ.liftU fun U => sim_inc_cntJ hT (fun m => by rw [hcall]; exact pgAlloc_max_fail _ rfl) fi hinc hq hacc (by omega : N ≤ B + Bk) hm ?_
     rw [e]
     refine CTripleJ.conseq (ih Bk) (fun _ _ _ _ h => ⟨U, h⟩) ?_
     rintro rv m ⟨w, ⟨kf, hkf⟩, hpost⟩
@@ -666,12 +666,12 @@ theorem sim_frag_cntJ [BorB] {sg8 sg : IntegerType.Signedness} (hT8 : (T (.i 8))
       exact ⟨w', ⟨kf + 1, by simp [evalCode, hx, tagOf, halt, hkf]⟩, hpost⟩
     · exact CTripleJ.conseq (CTripleJ.of_CTriple (genCode_struct _ env _))
         (fun _ _ _ _ h => hj0 h.2) (fun _ _ h => h)
-  | jmp Js env ρ V B s j args xs vs ps hs hjp hps hlen hargs hxo hxv hρj hxl hpre hB henv hown hρ' =>
+  | jmp Js env ρ V B s j args xs vs ps hs hjp hps hlen hargs hxo hxv hρj hxl hpre hB henv hown hownW hρ' =>
     intro Bk
-    exact CTripleJ.liftU fun U => sim_jmp_cntJ hs hjp hps hlen hargs hxo hxv hρj hxl hpre hB henv hown hρ'
-  | jp Js env ρ W O V B d k ps own Bj Pre hps hpo hnd hown hjY _ _ ihk ihb =>
+    exact CTripleJ.liftU fun U => sim_jmp_cntJ hs hjp hps hlen hargs hxo hxv hρj hxl hpre hB henv hown hownW hρ'
+  | jp Js env ρ W O V B d k ps own Wj Bj Pre hps hpo hnd hown hownW hjY _ _ ihk ihb =>
     intro Bk
-    exact sim_jp_cntJ hps hpo hnd hown hjY (fun l => ihk l Bk)
+    exact sim_jp_cntJ hps hpo hnd hown hownW hjY (fun l => ihk l Bk)
       (fun names vs Bk' hn hpre => ihb names vs hn hpre Bk')
   | casesN Js env ρ W O V B cs q kv code₀ hq hx hw halt hacc _ ih0 =>
     intro Bk
@@ -734,7 +734,7 @@ theorem sim_frag_cntJ [BorB] {sg8 sg : IntegerType.Signedness} (hT8 : (T (.i 8))
     have hk' := evalCode_mono Pg hkf (by simp) (Nat.le_succ kf)
     simp only [evalCode, hl]
     exact hk'
-  | reset Js env ρ W Z O V V' zs B Bk' n M' d k f x fd q ci os v hval hty hsig hspec hq hx hn0 hcn htag hzs hRC
+  | reset Js env ρ W Z O V V' zs B Bk' n M' d k f x fd q v₀ v hval hty hsig hspec hq hx hv₀ hzs hRC
       hV' hyO hyz hyY hyW hB hcd _ ih =>
     intro Bk
     refine CTripleJ.static (CTripleJ.of_CTriple (genCode_struct _ env _))
@@ -744,7 +744,7 @@ theorem sim_frag_cntJ [BorB] {sg8 sg : IntegerType.Signedness} (hT8 : (T (.i 8))
       · obtain ⟨i, -, hi⟩ := forall₂_mem hzs hz; exact .inr (.inl hi.2)
       · exact .inl (List.mem_cons_of_mem _ hz)
       · exact .inr (.inr hz))
-    refine sim_resetM_cntJ (Bk := Bk' + Bk) hprog hloop hval hty hsig hspec hq hx hn0 hcn htag hzs hTx hRC
+    refine sim_resetM_cntJ (Bk := Bk' + Bk) hprog hloop hval hty hsig hspec hq hx hv₀ hzs hTx hRC
       hV' hyO hyz hyY hyW (by omega) fun r => CTripleJ.conseq (ih r Bk) (fun _ _ _ _ h => h) ?_
     rintro rv m ⟨w', ⟨kf, hkf⟩, hpost⟩
     obtain ⟨kn, hkn⟩ := hcd
@@ -820,7 +820,7 @@ theorem compileDecl_cntJ_correct {Y : List FVarId} {N : Bool} {R : RtCtx} [NoKin
     (hrel : ∀ j (h1 : j < vs.length) (h2 : j < as.length), RObj R m₀ vs[j] as[j])
     (hbor : ∀ a ∈ selF fl as, Held G Tx a)
     (hch : CHeap K U m G (selT fl as ++ Tx)) (hcl : CClosed G (selT fl as ++ Tx))
-    {Bk : Nat} (hb : total G (selT fl as ++ Tx) + (B + Bk) < 2 ^ 32) (f : Nat) :
+    {Bk : Nat} (hb : total G (selT fl as ++ Tx) + (B + Bk) < CntBound.W) (f : Nat) :
     OkOrFail (runFuncCFG T call f fn
         (as.map fun a => RuntimeValue.addr (.val ⟨UInt64.ofNat a⟩)).toArray m)
       fun r => ∃ w, (∃ kf, evalCode Pg kf (bindParams [] (declParams d) vs) body = .ok w) ∧

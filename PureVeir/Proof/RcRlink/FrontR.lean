@@ -15,7 +15,7 @@ interpreter returns the box of the λpure number and every heap object that the 
 or the model fails at every fuel and level**.
 
 The run of the counted program is no hypothesis: it follows from a run of the source by the evaluator
-with sizes, which also gives the bound of the references.
+with sizes.
 -/
 
 @[expose] public section
@@ -78,8 +78,8 @@ theorem callDecl_of_evalR (h : srcB e root ds = true) {n k : Nat}
     simp only [IProg.ofDeclsP, primsP, natPrimsC_spec f (h3 f hf hn), ite_true, progFull]
   refine callDecl_agree (S := (· ∈ reachD root ds)) (P := IProg.ofDeclsP ds) (Q := progFull ds)
     { decl := fun _ _ => rfl, prim := hp, closed := hA.closed,
-      res := fun f hf hn ar g hg vs w hw =>
-        hA.res f hf hn ar g (by rw [← hp f hf hn]; exact hg) vs w hw } h1
+      res := fun f hf hn ar g hg vs w hvs hw =>
+        hA.res f hf hn ar g (by rw [← hp f hf hn]; exact hg) vs w hvs hw } h1
     (RcFront.callDecl_of_evalDecl hr)
 
 /-- **The counted program returns the number of the source.** -/
@@ -100,13 +100,13 @@ theorem rcFrontR_level (hT : TOK T) (hM : RcHandlers M) (hX : cntOf e root ds K 
     (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hO : rcOutR root X = true) (hP : rcParsedR M T root X C = true) {n₀ k : Nat}
     (hrun : callDecl (progFull ds) n₀ root [] = .ok (.num k)) {n₁ : Nat} {r : IVal × Nat}
-    (hsz : callDeclS (progC (srcD e root ds)) n₁ root [] = .ok r) (hcost : r.2 < 2 ^ 32)
+    (hsz : callDeclS (progC (srcD e root ds)) n₁ root [] = .ok r)
     {m : MemoryState} (hinv : HeapInv m) (hgl : GlobalsOK m) (hnla : NLA m) (fi fuel n : Nat) :
     OkOrFail (@knotRCN (ovfOf M) T fi (fueled (fuel + 4) (tableIR root X)) n (sym (mangle (nameStr root))) #[] m)
       fun r => interpretSym M (sym (mangle (nameStr root))) #[] m = .ok r ∧ RunFreed k m r := by
-  obtain ⟨⟨m₁, h1⟩, h2⟩ := counted_run h hrun hsz
+  obtain ⟨⟨m₁, h1⟩, -⟩ := counted_run h hrun hsz
   simp only [rcCheckR, Bool.and_eq_true] at h
-  exact knotR_level hT hM hX h.1.2 hC hO hP h1 (Nat.lt_of_le_of_lt h2 hcost) hinv hgl hnla fi fuel n
+  exact knotR_level hT hM hX h.1.2 hC hO hP h1 hinv hgl hnla fi fuel n
 
 /-- **The program theorem of the emitter with reset and reuse.** `ds` is a λpure program, `root` its main
     function, `X` the counted program of the passes, `C` the emitter's output, `M` the parsed module. If
@@ -116,12 +116,13 @@ theorem rcFrontR_level (hT : TOK T) (hM : RcHandlers M) (hX : cntOf e root ds K 
     `lean_nat_overflow_mul` does not return the box of a product below `2^63` with only dead new objects.
 
     `hsz`: the evaluator with sizes returns too: each object has the size that the alternative taken for
-    it states. `hcost`: its budget is below `2^32` (the counters are 32-bit words). -/
+    it states. The references of the run have no bound: `pg_inc` on an object with `2^32 - 1` references
+    asks the allocator for `2^64 - 1` bytes, and the model fails there. -/
 theorem rcFrontR_interp (hT : TOK T) (hM : RcHandlers M) (hX : cntOf e root ds K = X)
     (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hO : rcOutR root X = true) (hP : rcParsedR M T root X C = true) {n₀ k : Nat}
     (hrun : callDecl (progFull ds) n₀ root [] = .ok (.num k)) {n₁ : Nat} {r : IVal × Nat}
-    (hsz : callDeclS (progC (srcD e root ds)) n₁ root [] = .ok r) (hcost : r.2 < 2 ^ 32)
+    (hsz : callDeclS (progC (srcD e root ds)) n₁ root [] = .ok r)
     {m : MemoryState} (hinv : HeapInv m) (hgl : GlobalsOK m) (hnla : NLA m) :
     (∃ r, interpretSym M (sym (mangle (nameStr root))) #[] m = .ok r ∧ RunFreed k m r) ∨
     ∀ fi fuel n, ∃ op, @knotRCN (ovfOf M) T fi (fueled (fuel + 4) (tableIR root X)) n
@@ -129,12 +130,12 @@ theorem rcFrontR_interp (hT : TOK T) (hM : RcHandlers M) (hX : cntOf e root ds K
   by_cases hex : ∃ fi fuel n r, @knotRCN (ovfOf M) T fi (fueled (fuel + 4) (tableIR root X)) n
       (sym (mangle (nameStr root))) #[] m = .ok r
   · obtain ⟨fi, fuel, n, r, hr⟩ := hex
-    rcases rcFrontR_level hT hM hX h hC hO hP hrun hsz hcost hinv hgl hnla fi fuel n with
+    rcases rcFrontR_level hT hM hX h hC hO hP hrun hsz hinv hgl hnla fi fuel n with
       ⟨op, hf⟩ | ⟨a, ha, hq⟩
     · rw [hr] at hf; cases hf
     · exact .inl ⟨a, hq⟩
   · refine .inr fun fi fuel n => ?_
-    rcases rcFrontR_level hT hM hX h hC hO hP hrun hsz hcost hinv hgl hnla fi fuel n with hf | ⟨a, ha, -⟩
+    rcases rcFrontR_level hT hM hX h hC hO hP hrun hsz hinv hgl hnla fi fuel n with hf | ⟨a, ha, -⟩
     · exact hf
     · exact absurd ⟨fi, fuel, n, a, ha⟩ hex
 
@@ -143,7 +144,7 @@ theorem rcFrontR_start (hT : TOK T) (hM : RcHandlers M) (hX : cntOf e root ds K 
     (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hO : rcOutR root X = true) (hP : rcParsedR M T root X C = true) {n₀ k : Nat}
     (hrun : evalDecl (IProg.ofDeclsP ds) n₀ root = .ok (.num k)) {n₁ : Nat} {r : IVal × Nat}
-    (hsz : callDeclS (progC (srcD e root ds)) n₁ root [] = .ok r) (hcost : r.2 < 2 ^ 32)
+    (hsz : callDeclS (progC (srcD e root ds)) n₁ root [] = .ok r)
     (l : Nat) (hb : (MemoryState.ofModule M l).nextBase < 2 ^ 64) :
     (∃ r, interpretSym M (sym (mangle (nameStr root))) #[] (MemoryState.ofModule M l) = .ok r ∧
       RunFreed k (MemoryState.ofModule M l) r) ∨
@@ -151,7 +152,7 @@ theorem rcFrontR_start (hT : TOK T) (hM : RcHandlers M) (hX : cntOf e root ds K 
       (sym (mangle (nameStr root))) #[] (MemoryState.ofModule M l) = .fail op := by
   have h1 := h
   simp only [rcCheckR, Bool.and_eq_true] at h1
-  exact rcFrontR_interp hT hM hX h hC hO hP (callDecl_of_evalR h1.1.1 hrun) hsz hcost
+  exact rcFrontR_interp hT hM hX h hC hO hP (callDecl_of_evalR h1.1.1 hrun) hsz
     (ofModule_ok M l hb).1 (ofModule_ok M l hb).2 (nla_ofModule M l)
 
 end PureVeir.Proof.RcRlink

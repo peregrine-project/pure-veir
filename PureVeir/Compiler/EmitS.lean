@@ -476,8 +476,7 @@ def splitBs (sp : STerm → Nat → String → List MArg → List MOp → List M
 end
 
 /-- `inlineDec` on MS. -/
-def inlineDecS (f : SFunc) : SFunc :=
-  if f.name == "pg_dec" then f else { f with body := .mk (splitBs splitDecS 0 f.body.blocks).2 }
+def inlineDecS (f : SFunc) : SFunc := { f with body := .mk (splitBs splitDecS 0 f.body.blocks).2 }
 
 /-- `inlineAlloc` on MS. -/
 def inlineAllocS (f : SFunc) : SFunc := { f with body := .mk (splitBs splitAllocS 0 f.body.blocks).2 }
@@ -494,7 +493,7 @@ def structureOf (P : IProg) (roots : List Name) (fs : List MFunc) (applyN : Bool
   let mut done : Array Name := #[]
   let mut decls : Array SFunc := #[]
   let mut i := 0
-  for _ in [0:100000] do
+  for _ in [0:maxNames] do
     if h : i < ms.refs.size then
       let f := ms.refs[i]
       i := i + 1
@@ -526,9 +525,9 @@ def inlineS (alloc : Bool) (f : SFunc) : SFunc :=
 /-- `compileProgRCBR` (outside the counting build) before its inline passes: the λpure program
     that it compiles, and the functions. -/
 def compileProgRCBRPre (P : IProg) (roots : List Name) (rr : Bool) (projB : Bool := true)
-    (mask : Bool := true) (chk : Bool := false) (rrd : Bool := false) :
+    (mask : Bool := true) (chk : Bool := false) (rrd : RCB.RMode := false) :
     Except CompileError (IProg × List MFunc × List String) := do
-  let rrd := rrd && !chk
+  let rrd : RCB.RMode := { rrd with d := rrd.d && !chk }
   let (P1, shapes) := if rr then RCB.rrProg P roots chk rrd else (P, [])
   let keep := shapes.map fun
     | (n, none) => if chk then RCB.resetTName n else RCB.resetName n
@@ -536,7 +535,7 @@ def compileProgRCBRPre (P : IProg) (roots : List Name) (rr : Bool) (projB : Bool
   let S := RCB.inferBorrow P1 (roots ++ keep) projB
   let P2 := RCB.rcProgB P1 S true projB
   let (P3, mshapes) :=
-    if rr && mask && !chk && !rrd then RCB.rmProg P2 (RCB.reach P1 (roots ++ keep)) else (P2, [])
+    if rr && mask && !chk && !rrd.d then RCB.rmProg P2 (RCB.reach P1 (roots ++ keep)) else (P2, [])
   let C ← compileProg P3 roots false
   let m := C.module
   let apply ← applyFnRC P1
@@ -545,7 +544,7 @@ def compileProgRCBRPre (P : IProg) (roots : List Name) (rr : Bool) (projB : Bool
     match sh with
     | (n, none) => mine := (← if chk then resetFnT P1 n else resetFn P1 n) :: mine
     | (n, some t) =>
-      mine := (← if rrd then reuseFnD P1 t n else if chk then reuseFnC P1 t n
+      mine := (← if rrd.d then reuseFnD P1 t n else if chk then reuseFnC P1 t n
         else reuseFn P1 t n false) :: mine
   for (n, M) in mshapes do
     mine := (← resetMFn P1 n M) :: mine
@@ -560,7 +559,7 @@ def compileProgRCBRPre (P : IProg) (roots : List Name) (rr : Bool) (projB : Bool
 /-- **`emitS` of the RC build** (`compileProgRCBR P roots rr alloc false`: borrowing, reset/reuse
     with `rr`, the inline path of `pg_dec`, the inline allocation path with `alloc`). -/
 def compileProgRCBRS (P : IProg) (roots : List Name) (rr alloc : Bool) (projB : Bool := true)
-    (mask : Bool := true) (chk : Bool := false) (rrd : Bool := false) :
+    (mask : Bool := true) (chk : Bool := false) (rrd : RCB.RMode := false) :
     Except CompileError (List SFunc) := do
   let (P3, fs, mine) ← compileProgRCBRPre P roots rr projB mask chk rrd
   let sfs ← structureOf P3 roots fs false mine

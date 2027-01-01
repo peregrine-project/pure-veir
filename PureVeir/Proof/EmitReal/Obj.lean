@@ -26,7 +26,7 @@ and an integer an `Int` word. This file states that correspondence.
 
 `RX.mono`: the relation survives an extension of the memory. `rx_none_iff`: with the empty
 encodings `REnc.none` the relation is `RObj`, so `RX` is a conservative extension of the relation
-of the earlier rows.
+without encodings.
 -/
 
 @[expose] public section
@@ -58,6 +58,32 @@ theorem ArrObjAt.mono {m m' : MemoryState} (he : Extends m m') {a : Nat} {ps : L
 
 /-- The concrete layout is an `ArrRep` of the compiler front end's array models (`ArrayIntRt.lean`). -/
 def arrRepC : ArrRep := ⟨ArrObjAt, fun he h => ArrObjAt.mono he h⟩
+
+/-! ## The byte array object -/
+
+/-- `LeanScalarArray` (`lean.h`). -/
+def bytTag : Nat := 248
+
+/-- The object at `a` is a byte array with the bytes `bs`: the header with the tag 248, the length at 8, the capacity in
+    bytes at 16, the bytes from 24. A byte that is stored is below 256, so `bs` is too (`ByteObjAt.lt`). The functions of
+    the module make no capacity above `2 ^ 32` (`arrMax` doubled), so a length and the sum of two lengths fit in a word. -/
+def ByteObjAt (m : MemoryState) (a : Nat) (bs : List Nat) : Prop :=
+  a % 2 = 0 ∧ ScalarAt m (a + 7) 1 bytTag ∧ ScalarAt m (a + 6) 1 0 ∧
+    WordAt m (a + 8) bs.length ∧
+    ∃ cap, (bs.length ≤ cap ∧ cap ≤ 2 ^ 32) ∧ WordAt m (a + 16) cap ∧ HeapHolds m a (24 + cap) ∧
+      ∀ k (h : k < bs.length), ScalarAt m (a + 24 + k) 1 bs[k]
+
+theorem ByteObjAt.mono {m m' : MemoryState} (he : Extends m m') {a : Nat} {bs : List Nat}
+    (h : ByteObjAt m a bs) : ByteObjAt m' a bs := by
+  obtain ⟨h0, h1, h2, h3, cap, h4, h5, h6, h7⟩ := h
+  exact ⟨h0, h1.mono he, h2.mono he, h3.mono he, cap, h4, h5.mono he, h6.mono he,
+    fun k hk => (h7 k hk).mono he⟩
+
+theorem ByteObjAt.lt {m : MemoryState} {a : Nat} {bs : List Nat} (h : ByteObjAt m a bs) : ∀ b ∈ bs, b < 256 := by
+  obtain ⟨-, -, -, -, -, -, -, -, h7⟩ := h
+  intro b hb
+  obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hb
+  simpa using (h7 k hk).1
 
 /-! ## The integer word -/
 
@@ -93,14 +119,17 @@ structure REnc where
   arr : IVal → Option (List IVal)
   /-- The integer of a value that encodes one. -/
   int : IVal → Option Int
+  /-- The bytes of a value that encodes a byte array. -/
+  byt : IVal → Option (List Nat) := fun _ => Option.none
 
 /-- No encoding: every value is plain. -/
-def REnc.none : REnc := ⟨fun _ => Option.none, fun _ => Option.none⟩
+def REnc.none : REnc := { arr := fun _ => Option.none, int := fun _ => Option.none }
 
-/-- A value that encodes neither an array nor an integer. -/
-def REnc.Plain (E : REnc) (v : IVal) : Prop := E.arr v = Option.none ∧ E.int v = Option.none
+/-- A value that encodes neither an array nor an integer nor a byte array. -/
+def REnc.Plain (E : REnc) (v : IVal) : Prop :=
+  E.arr v = Option.none ∧ E.int v = Option.none ∧ E.byt v = Option.none
 
-theorem REnc.plain_none (v : IVal) : REnc.none.Plain v := ⟨rfl, rfl⟩
+theorem REnc.plain_none (v : IVal) : REnc.none.Plain v := ⟨rfl, rfl, rfl⟩
 
 mutual
 /-- The value `v` is realised by the object word `a`: `RObj` with the array and integer cases. -/
@@ -111,6 +140,9 @@ inductive RX (R : RtCtx) (E : REnc) (I : IntRep) (m : MemoryState) : IVal → Na
   /-- An integer: its word. -/
   | int {v : IVal} {z : Int} {a : Nat} :
       E.arr v = Option.none → E.int v = some z → IntObj I m a z → RX R E I m v a
+  /-- A byte array: a byte array object with the decoded bytes. -/
+  | byt {v : IVal} {bs : List Nat} {a : Nat} :
+      E.arr v = Option.none → E.int v = Option.none → E.byt v = some bs → ByteObjAt m a bs → RX R E I m v a
   | erased {a : Nat} : E.Plain .erased → a = boxWord 0 → RX R E I m .erased a
   | num {n a : Nat} : E.Plain (.num n) → NatObj R.nat m a n → RX R E I m (.num n) a
   /-- A constructor without fields: its box. -/
@@ -154,6 +186,7 @@ theorem RX.mono_all (he : Extends m m') :
       (motive_3 := fun vs ps _ => RXL R E I m' vs ps) with
     | arr hv ha _ ih => exact .arr hv (ha.mono he) ih
     | int h1 h2 h3 => exact .int h1 h2 (h3.mono he)
+    | byt h1 h2 h3 h4 => exact .byt h1 h2 h3 (h4.mono he)
     | erased h1 h2 => exact .erased h1 h2
     | num h1 h2 => exact .num h1 (h2.mono he)
     | ctorBox h1 h2 h3 h4 h5 h6 => exact .ctorBox h1 h2 h3 h4 h5 h6
@@ -167,6 +200,7 @@ theorem RX.mono_all (he : Extends m m') :
       (motive_3 := fun vs ps _ => RXL R E I m' vs ps) with
     | arr hv ha _ ih => exact .arr hv (ha.mono he) ih
     | int h1 h2 h3 => exact .int h1 h2 (h3.mono he)
+    | byt h1 h2 h3 h4 => exact .byt h1 h2 h3 (h4.mono he)
     | erased h1 h2 => exact .erased h1 h2
     | num h1 h2 => exact .num h1 (h2.mono he)
     | ctorBox h1 h2 h3 h4 h5 h6 => exact .ctorBox h1 h2 h3 h4 h5 h6
@@ -180,6 +214,7 @@ theorem RX.mono_all (he : Extends m m') :
       (motive_2 := fun vs a _ => RXF R E I m' vs a) with
     | arr hv ha _ ih => exact .arr hv (ha.mono he) ih
     | int h1 h2 h3 => exact .int h1 h2 (h3.mono he)
+    | byt h1 h2 h3 h4 => exact .byt h1 h2 h3 (h4.mono he)
     | erased h1 h2 => exact .erased h1 h2
     | num h1 h2 => exact .num h1 (h2.mono he)
     | ctorBox h1 h2 h3 h4 h5 h6 => exact .ctorBox h1 h2 h3 h4 h5 h6
@@ -245,6 +280,7 @@ theorem robj_of_rx_all :
       (motive_3 := fun _ _ _ => True) with
     | arr hv => exact absurd hv (by simp [REnc.none])
     | int _ h2 => exact absurd h2 (by simp [REnc.none])
+    | byt _ _ h3 => exact absurd h3 (by simp [REnc.none])
     | erased _ h2 => rw [RObj]; exact h2
     | num _ h2 => rw [RObj]; exact h2
     | ctorBox _ h2 h3 h4 h5 h6 => rw [RObj_ctorN]; exact .inl ⟨h2, h3, h4, rfl, rfl, h5, h6⟩
@@ -258,6 +294,7 @@ theorem robj_of_rx_all :
       (motive_3 := fun _ _ _ => True) with
     | arr hv => exact absurd hv (by simp [REnc.none])
     | int _ h2 => exact absurd h2 (by simp [REnc.none])
+    | byt _ _ h3 => exact absurd h3 (by simp [REnc.none])
     | erased _ h2 => rw [RObj]; exact h2
     | num _ h2 => rw [RObj]; exact h2
     | ctorBox _ h2 h3 h4 h5 h6 => rw [RObj_ctorN]; exact .inl ⟨h2, h3, h4, rfl, rfl, h5, h6⟩

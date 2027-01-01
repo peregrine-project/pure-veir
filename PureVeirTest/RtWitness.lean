@@ -259,7 +259,12 @@ theorem rtW_spec {ctx : WfIRContext OpCode} {mop : OperationPtr}
     rintro ⟨g, hg, hu⟩
     simp only [bigPs, List.mem_cons, List.not_mem_nil, or_false] at hg
     rcases hg with rfl | rfl | rfl <;> simp [usizePrims] at hu
-  refine ⟨?add, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?usize, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?add, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?usize, ?_, ?_, ?_, ?_, ?_, ?_, ?calls⟩
+  case calls =>
+    intro e he m xs _ _ _
+    obtain ⟨h1, h2, h3⟩ := (show ∀ e ∈ PureVeir.natCalls, e.sym ∈ rtNames ∧ e.sym ≠ "lean_big_usize_to_nat" ∧
+      e.sym ≠ "lean_nat_big_add" by decide +kernel) e he
+    exact hF _ h1 h2 h3 _ _ _
   case add =>
     intro m p q a b hinv hp hq hbig
     rw [hI _ (by simp [rtNames, rtExterns])]
@@ -278,7 +283,7 @@ theorem rtW_spec {ctx : WfIRContext OpCode} {mop : OperationPtr}
     simp only [Array.toList, if_pos hx]
     exact mkNat_spec hinv hx (by have := x.isLt; omega)
   all_goals
-    simp only [NatFn2, NatCmp2, NatOfWord, NatOvfMul, UOfBigNat, NatFnAll, NatFnAll1]
+    simp only [NatFn2, NatCmp2, NatOfWord, NatOvfMul, UOfBigNat]
     intros
     exact hF _ (by simp [rtNames, rtExterns]) (by decide) (by decide) _ _ _
 

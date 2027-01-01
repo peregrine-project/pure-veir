@@ -120,7 +120,8 @@ theorem big_level (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : 
   rcases hf with hf | ⟨r, hr, hq⟩
   · exact .inl hf
   · obtain ⟨t', ht⟩ := knotAR_nullary hbel hty' hs hr
-    exact .inr ⟨r, hr, ((knotAR_below hT hM hbel hty' (hsh _) n).dir _ [] t' #[] m r ht trivial hr).1, hq⟩
+    exact .inr ⟨r, hr, (PureVeir.Proof.RcBlink.nlaO_interp (knotAR_below hT hM hbel (numRt_nla F) hty' (hsh _) n).1 ht (a := #[])
+      trivial hnl hr).1, hq⟩
 
 /-- **The end theorem for any table.** -/
 theorem big_end (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)

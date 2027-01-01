@@ -10,7 +10,7 @@ public import PureVeir.Compiler.RCBorrow
 parameters and counted headers) with the emitter of `PureVeir.Compiler.Emit`, the reference
 counting functions of the owned-only development (`pg_inc`, `applyFnRC`) and the compiler `decFnN` (`pg_dec`, whose number
 branch gives runtime number objects to `pg_free_big`), as `compileProgRCNExt` does, and then inlines
-the fast path of `pg_dec` at every call outside `pg_dec` itself (`inlineDec`):
+the fast path of `pg_dec` at every call, also at the calls in the loops of `pg_dec` (`inlineDec`):
 
 ```
   if o is a box: nothing
@@ -64,9 +64,10 @@ def splitDec (term : MTerm) : Nat → String → List MArg → List MOp → List
       (k', b0 :: bobj :: bdecr :: blow :: bslow :: bs)
     | _ => splitDec term k lbl args (o :: acc) rest
 
-/-- Inline the fast path of `pg_dec` at its calls in a function (not in `pg_dec`). -/
+/-- Inline the fast path of `pg_dec` at its calls in a function. In `pg_dec` itself these are the calls in the loops over
+    the fields: a child is tested and its count is lowered in the loop, and `pg_dec` runs only for an object with the
+    count 1. -/
 def inlineDec (f : MFunc) : MFunc :=
-  if f.name == "pg_dec" then f else
   let (_, bs) := f.blocks.foldl (fun (k, acc) b =>
     let (k', bs) := splitDec b.term k b.label b.args [] b.ops.toList
     (k', acc ++ bs)) (0, ([] : List MBlock))

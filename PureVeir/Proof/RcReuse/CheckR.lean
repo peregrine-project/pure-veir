@@ -21,7 +21,7 @@ open Lean Lean.Compiler.LCNF PureVeir.Impure PureVeir.Compiler
 open PureVeir.Proof.RcMain.Live.Bor (Dom.params)
 
 variable {dr : List (Decl .impure)} {ss : List Sk} {F : Name → List Bool} {Yv : Name → List FVarId}
-  {Cs Bs : List Name} [LiveB]
+  {Cs Bs : List Name} [LiveB] [CntBound]
 
 /-- **What the derivations use of the reset and reuse functions.** -/
 structure ExR (R : RtCtx) (Pg : IProg) (F : Name → List Bool) (Cs : List Name) (ss : List Sk)
@@ -31,7 +31,7 @@ structure ExR (R : RtCtx) (Pg : IProg) (F : Name → List Bool) (Cs : List Name)
   reuseD : ∀ t n, Sk.reuseD t n ∈ ss → CallSpecCB R Pg c (RCB.reuseName t n) (F (RCB.reuseName t n))
     (costF Pg (RCB.reuseName t n)) (PreE Pg Cs ar (RCB.reuseName t n))
 
-omit [LiveB] in
+omit [LiveB] [CntBound] in
 theorem svals_rcvals {R : RtCtx} [NoKinds R] (hnat : R.nat = NatRep.none) {m : Veir.MemoryState} :
     ∀ (vs : List IVal) (as : List Nat), (∀ v ∈ vs, SVal v) → vs.length = as.length →
       (∀ j (h1 : j < vs.length) (h2 : j < as.length), RObj R m vs[j] as[j]) → RCVals vs
@@ -80,7 +80,10 @@ theorem exR_knot [OvfRt] {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.Typ
       exact knotRC_succ_fn n1 n2 n3 n4 (hlook s hs) a m
     refine ⟨fun f n M hsp => ?_, fun f t n hsp => ?_, fun t n hm => ?_⟩
     · obtain ⟨hm, rfl⟩ := spR_reset hsp
-      exact resetSpecC hT8 hT hT16 hTp fi fi (fuel + 2) hi hde hfree (fun a m => hs _ hm a m)
+      have hok := (hfr.sem _ hm).2
+      simp only [skOK, decide_eq_true_eq] at hok
+      exact resetSpecC hT8 hT hT16 hTp (maxFails_of_pgAlloc hal) fi fi (fuel + 1) hi hde hfree hok
+        (fun a m => hs _ hm a m)
     · obtain ⟨hm, rfl⟩ := spR_reuse hsp
       have hok := (hfr.sem _ hm).2
       simp only [skOK, Bool.and_eq_true, decide_eq_true_eq] at hok
@@ -91,7 +94,7 @@ theorem exR_knot [OvfRt] {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.Typ
       obtain ⟨⟨⟨ht, hn⟩, h0⟩, hF⟩ := hok
       have hsp := reuseLitD_callSpecCB (R := rtR dr ss) (Pg := progR dr ss) (ci := RCB.reuseCI t n) (n := n)
         (Bf := costF (progR dr ss) (RCB.reuseName t n)) hT8 hT hT16 hTp fi hde hfree hal (fr := fuel)
-        (fun a m => hs _ hm a m) (fun ci0 os vs h1 h2 => ?_) h0 hn ht rfl rfl rfl
+        (fun a m => hs _ hm a m) (fun v vs h1 h2 => ?_) h0 hn ht rfl rfl rfl
       · rw [hF]
         refine ⟨fun K U G as Tx vs k m m₀ D hv hinv hgl hvl hln hrel has hbor hch hcl hbud hpre => ?_⟩
         refine hsp.spec K U G as Tx vs k m m₀ D hv hinv hgl hvl hln hrel has hbor hch hcl hbud ?_
@@ -108,19 +111,13 @@ theorem exR_knot [OvfRt] {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.Typ
                 (fun u hu => (hvs u (List.mem_cons_of_mem _ hu)).sval) (by simpa using hvl) fun j h1 h2 => ?_
               have := hrel (j + 1) (by simpa using h1) (by simpa using h2)
               simpa using this
-            cases hvs v List.mem_cons_self with
-            | ctor ci os hlt _ _ _ =>
-              simp only [semF] at hw
-              split at hw
-              · rename_i hcn; exact ⟨ci, os, us, rfl, hcn, hlt, hus⟩
-              · cases hw
-            | num => cases hw
-            | pap => cases hw
-            | erased => cases hw
+            obtain ⟨_, _, he, hv0, -⟩ := semF_reuseD hw
+            cases he
+            exact ⟨v, us, rfl, (hvs v List.mem_cons_self).rarg hv0, hus⟩
       · refine ⟨0 + 4, ?_⟩
         rw [show RCB.reuseName (RCB.reuseCI t n).cidx n = skName (.reuseD t n) from rfl,
           callDecl_sem hsem (by simp [skArity, h2])]
-        simp [semF, h1, Res.ofOption]
+        simp [semF, h1.skArg, Res.ofOption]
 
 open Veir Veir.Data in
 /-- **The computed checks give `CallSpecCB` for every declaration of a counted program with reuse, at every
@@ -212,7 +209,7 @@ theorem callSpecCB_of_checkR [OvfRt] {sg8 sg : IntegerType.Signedness} {T : MTy 
             exact hax.2.2.reuseD t n hsm
         · intro g hg; exact ⟨rfl, rfl, by have := (hfr.clo g hg).2.2.1; omega⟩
       refine frag_of_own hS hdr.own n w [] _ _ _ [] (fun _ h => h) (fun _ h => by cases h)
-        (fun y _ t ht => by rw [tParams_find] at ht; split at ht <;> simp_all [TEnv.find]) (invP_decl rfl htl hdr.obj hdr.nodup hlen hvs)
+        (fun y _ t ht => by rw [tParams_find] at ht; split at ht <;> simp_all [TEnv.find]) (invP_decl htl hdr.obj hdr.nodup hlen hvs)
         (Dom.params (fun x h => by simp [TEnv.find] at h) (by simpa [declParams] using hlen.symm)) hcall'
         (Nat.le_of_eq hcost.symm)
   · intro n f hf ps rt hs

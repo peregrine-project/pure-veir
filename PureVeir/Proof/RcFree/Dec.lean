@@ -316,6 +316,67 @@ theorem decKlLoop (S : DecSteps T call kl rk rv ra) (fi : Nat)
       · exact List.mem_cons_self
       · exact List.mem_cons_of_mem _ (hsub.subset he)
 
+/-- **The loop over the slots of an array** of count 1, which is detached: it is an exception, and its slots `k …` are
+    held references. `pg_dec` runs on them, then `pg_free` on the array, then the function returns. The slots can hold
+    numbers of any size, closures and arrays. -/
+theorem decAlLoop (S : DecSteps T call kl rk rv ra) {al : MBlock} {ak av aa : String}
+    (A : AlSteps T call decM.blocks al ak av aa) (fi : Nat)
+    (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fi + 6) decM args m)
+    (hfree : FreeOK call) {U : List CEnt} {n : Nat}
+    (ih : ∀ n' < n, DecLoopP T call U n') (g : CEnt) (hgU : g ∈ U) (Tk : List Nat)
+    (x0v : RuntimeValue) {X : List Nat} :
+    ∀ (j k : Nat) (regs : Regs) (Gk : List CEnt) (Mk : MemoryState) (f : Nat), k + j = g.ws.length →
+      Gk.length < n → (∀ e ∈ Gk, e.a ≠ g.a) → CHeapX (g.i :: X) U Mk Gk (g.ws.drop k ++ Tk) → CArr Mk g 1 →
+      regs ak = some (.int 64 (.val (BitVec.ofNat 64 k))) →
+      regs av = some (.int 64 (.val (BitVec.ofNat 64 g.ws.length))) →
+      regs aa = some (.addr (.val (ptrAt (g.a + 24)))) →
+      regs "o1" = some (.addr (.val ⟨UInt64.ofNat g.a⟩)) → regs "x0" = some x0v →
+      OkOrFail (runFrom T call decM.blocks (f + 2 * j + 3) al.ops.toList al.term regs Mk)
+        (fun r => r.1 = x0v ∧ ∃ G', G'.Sublist Gk ∧ CHeapX X U r.2 G' Tk ∧ DFrame (g :: Gk) Mk r.2)
+  | 0, k, regs, Gk, Mk, f, hkj, hn, hne, h, hg, hk, hv, ha, ho1, hx => by
+    obtain rfl : k = g.ws.length := by omega
+    have hgs := hg.size
+    have hglt := hg.lt
+    have hfr : call (sym "pg_free") #[.addr (.val ⟨UInt64.ofNat g.a⟩)] Mk =
+        .ok ({ Mk with objects := Mk.objects.modify g.i fun o => { o with live := false } },
+          #[.addr (.val ⟨UInt64.ofNat g.a⟩)]) := by
+      rw [hfree.free (by omega) fun hal => h.udisj.al hal g hgU (cArr_arrI hg)]
+      exact pgFree_at hg.obj (by omega) hg.uniq
+    rw [Nat.mul_zero, Nat.add_zero, A.exit g.ws.length (by omega) Mk f regs hfr hk hv ho1 hx]
+    rw [List.drop_eq_nil_of_le (Nat.le_refl _), List.nil_append] at h
+    exact OkOrFail.ok ⟨rfl, Gk, List.Sublist.refl _, h.kill hgU hne, (DFrame.kill_at g).mono (by simp)⟩
+  | j + 1, k, regs, Gk, Mk, f, hkj, hn, hne, h, hg, hk, hv, ha, ho1, hx => by
+    have hgs := hg.size
+    have hglt := hg.lt
+    have hkL : k < g.ws.length := by omega
+    have hw := hg.fields k hkL
+    have hwlt : g.ws[k] < 2 ^ 64 := hg.ws_lt _ (List.getElem_mem hkL)
+    have hdrop : g.ws.drop k ++ Tk = g.ws[k] :: (g.ws.drop (k + 1) ++ Tk) := by
+      rw [List.drop_eq_getElem_cons hkL]; rfl
+    rw [hdrop] at h
+    have hq := decCallQ_of_loopP S fi hdec (ih Gk.length hn) (g.i :: X) Gk _ Mk g.ws[k] (Nat.le_refl _) h hwlt
+    rw [show f + 2 * (j + 1) + 3 = (f + 2 * j + 3) + 2 by omega]
+    rcases hq with ⟨op, hop⟩ | ⟨⟨m', rs⟩, hok, hrs, G', hsub, hch, hfr⟩
+    · rw [A.fail (g.a + 24) (by omega) k g.ws.length hkL (by omega) Mk _ regs hw hop hk hv ha]
+      exact .inl ⟨op, rfl⟩
+    · simp only at hrs
+      subst hrs
+      obtain ⟨regs₁, hsame, hk₁, hstep⟩ := A.step (g.a + 24) (by omega) k
+        g.ws.length hkL (by omega) Mk m' (f + 2 * j + 3) regs hw hok hk hv ha
+      rw [hstep]
+      have hg' : CArr m' g 1 := hfr.cArr hg
+        (fun e he => h.udisj.disj g hgU e (h.sub e he) (fun hh => hne e he hh.symm))
+        (fun e he => by have := h.udisj.size e (h.sub e he); omega)
+      refine (decAlLoop S A fi hdec hfree ih g hgU Tk x0v j (k + 1) regs₁ G' m' f (by omega)
+        (Nat.lt_of_le_of_lt hsub.length_le hn) (fun e he => hne e (hsub.subset he)) hch hg' hk₁
+        (by rw [hsame _ (by simp), hv]) (by rw [hsame _ (by simp), ha])
+        (by rw [hsame _ (by simp), ho1]) (by rw [hsame _ (by simp), hx])).mono ?_
+      rintro r ⟨hr1, G'', hsub', hch', hfr'⟩
+      refine ⟨hr1, G'', hsub'.trans hsub, hch', (hfr.mono fun e he => List.mem_cons_of_mem _ he).trans
+        hfr' fun e he => ?_⟩
+      rcases List.mem_cons.mp he with rfl | he
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (hsub.subset he)
 
 set_option maxHeartbeats 1000000 in
 /-- One step of the induction: the loop head of `pg_dec`, for heaps of at most `n` objects, from
@@ -364,7 +425,7 @@ theorem decLoopP_step (S : DecSteps T call kl rk rv ra) (fi : Nat)
         List.Sublist.append_left (List.sublist_cons_self g u) s
       have hgU : g ∈ U := h.sub g hg
       have hcount := hc.count htg
-      rcases hc with hc | hc | ⟨c, hc, hk⟩
+      rcases hc with hc | hc | ⟨c, hc, hk⟩ | ⟨har, hc | hc⟩
       rotate_left 2
       · -- a number object: `pg_free_big` kills it and its digits
         obtain ⟨hch, -, -, hne⟩ := h.detachN h1
@@ -388,6 +449,38 @@ theorem decLoopP_step (S : DecSteps T call kl rk rv ra) (fi : Nat)
           have hch1 : CHeapX (idxs g ++ X) U m (s ++ u) Tk :=
             CHeapX.drop (a := numWord j) hch (hch.not_mem_of_odd (numWord_odd j))
           exact OkOrFail.ok ⟨rfl, s ++ u, hsub, hch1.killed hgU hne hdf hdead, hdf.mono (by simp)⟩
+      · -- an array: the loop over its slots, then `pg_free`
+        obtain ⟨al, ak, av, aa, A, hto⟩ := S.arr har
+        obtain ⟨hch, -, -, hne⟩ := h.detach h1 (cArr_arrI hc)
+        have hc1 : CArr m g 1 := h1 ▸ hc
+        have hcs := hc.size
+        have hclt := hc.lt
+        have hcnt : ScalarAt m g.a 4 1 := hgo.scalarAt (by omega) (by omega) hc1.count
+        refine okOrFail_runFrom (2 * g.ws.length + 11) (fun f => ?_) F
+        rw [show f + (2 * g.ws.length + 11) = (f + 2 * g.ws.length + 3) + 8 by omega]
+        obtain ⟨regs₁, hx₁, ho₁, hk₁, hv₁, ha₁, hpre⟩ := hto g.a (by omega) m (f + 2 * g.ws.length + 3) regs hr
+          hc.even hc.ne0 hcnt hc.arr.2.1 hc.arr.2.2.2.1
+        rw [hpre]
+        have hlen : (s ++ g :: u).length = (s ++ u).length + 1 := by simp; omega
+        refine (decAlLoop S A fi hdec hfree ih g hgU Tk x0v g.ws.length 0 regs₁ (s ++ u) m f
+          (by omega) (by omega) hne (by simpa using hch) hc1 hk₁ hv₁ ha₁ (by rw [ho₁]; exact hr)
+          (by rw [hx₁]; exact hx)).mono ?_
+        rintro r ⟨hr1, G', hsub', hch', hfr'⟩
+        refine ⟨hr1, G', hsub'.trans hsub, hch', hfr'.mono fun e he => ?_⟩
+        rcases List.mem_cons.mp he with rfl | he
+        · exact hg
+        · exact hsub.subset he
+      · -- a byte array: `pg_free`, return
+        have hni := cSeq_arrI (.byt hc)
+        obtain ⟨hch, -, -, hne⟩ := h.detach h1 hni
+        have hcs := hc.size
+        have hclt := hc.lt
+        have hcnt : ScalarAt m g.a 4 1 := hgo.scalarAt (by omega) (by omega) (h1 ▸ hcount)
+        have htag : ScalarAt m (g.a + 7) 1 248 := hgo.scalarAt (by omega) (by omega) hc.tag
+        refine okOrFail_runFrom 10 (fun f => ?_) F
+        rw [S.byt har g.a (by omega) m f regs hr hx hc.even hc.ne0 hcnt htag (hfr hni)]
+        rw [hc.ws, List.nil_append] at hch
+        exact OkOrFail.ok ⟨rfl, s ++ u, hsub, hch.kill hgU hne, (DFrame.kill_at g).mono (by simpa using hg)⟩
       · -- a constructor object
         obtain ⟨hch, hT0, hws, hne⟩ := h.detach h1 (cObj_arrI hc)
         have hgs := hc.size
@@ -528,7 +621,7 @@ theorem incCall_spec {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .inte
       have hcs := hcn.size
       refine ⟨callMem m, by
         rw [hinc]
-        exact incFnLit_zero hT ⟨UInt64.ofNat g.a⟩ m (fi + 1) (by rw [hP]; exact hc.even)
+        exact incFnLit_zero hT ⟨UInt64.ofNat g.a⟩ m fi (by rw [hP]; exact hc.even)
           (by rw [hP]; exact hc.ne0) (by rw [hP]; exact hc.obj.scalarAt (by omega) (by omega) hcn.count), ?_,
         hfr0 m⟩
       exact (h.frame ((DFrame.depth [] m _).trans (DFrame.popFrame [] _ _) (by simp)) (by simp)
@@ -541,6 +634,67 @@ theorem incCall_spec {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .inte
       (by rw [hP]; exact hc.even) (by rw [hP]; exact hc.ne0) (by rw [hP]; exact hcnt) (by omega)
     rw [hP] at hsc hso
     refine ⟨m'.popFrame m.depth, by rw [hinc]; exact hrun, ?_, ?_⟩
+    · have h1 : CHeapX X U ({ m with depth := m.depth + 1 } : MemoryState) G Tk :=
+        h.frame (DFrame.depth [] m _) (by simp) (by simp)
+      exact (h1.incr hg htg hso hk (BytesVal.of_scalarAt hsc)).frame (DFrame.popFrame [] _ _) (by simp)
+        (by simp)
+    · exact ((DFrame.depth G m (m.depth + 1)).trans ((DFrame.ofSameOutside hso).mono
+        (by simpa using hg)) (fun e he => he)).trans (DFrame.popFrame [] _ _) (by simp)
+
+/-- **One emitted `pg_inc`, with no bound on the references**: it returns `p` and adds a reference to `p`; or it
+    fails, when `p` has `2^32 - 1` references already. -/
+theorem incCall_chk {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    (hmx : MaxFails call)
+    (fi : Nat) (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
+    {X : List Nat} {U G : List CEnt} {m : MemoryState} {Tk : List Nat} {p : Nat} (h : CHeapX X U m G Tk)
+    (hcl : CClosed G Tk) (hp : p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws) (hlt : p < 2 ^ 64) :
+    OkOrFail (call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m)
+      (fun r => r.2 = #[.addr (.val ⟨UInt64.ofNat p⟩)] ∧ CHeapX X U r.1 G (p :: Tk) ∧ DFrame G m r.1) := by
+  have hP : (⟨UInt64.ofNat p⟩ : Pointer).address.toNat = p := UInt64.toNat_ofNat_of_lt (show p < 2 ^ 64 from hlt)
+  have hfr0 : ∀ m' : MemoryState, DFrame G m ((({ m with depth := m.depth + 1 } : MemoryState)).popFrame m.depth) :=
+    fun _ => (DFrame.depth G m _).trans (DFrame.popFrame [] _ _) (by simp)
+  have hodd : p % 2 = 1 ∨ p ∈ G.map CEnt.a := by
+    rcases hp with hp | hp
+    · exact .inl hp
+    · exact hcl p hp
+  rcases hodd with hodd | hmem
+  · refine .inr ⟨_, by rw [hinc]; exact incFnLit_box ⟨UInt64.ofNat p⟩ m (fi + 2) (by rw [hP]; exact hodd),
+      rfl, ?_, hfr0 m⟩
+    exact (h.frame ((DFrame.depth [] m _).trans (DFrame.popFrame [] _ _) (by simp)) (by simp)
+      (by simp)).cons_odd hodd
+  · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hmem
+    have hc := h.obj g hg
+    have hpos : 1 ≤ refs G Tk g.a := by
+      rcases hp with hp | hp
+      · have := hc.even; omega
+      · unfold refs
+        rcases List.mem_append.mp hp with hp | hp
+        · have := List.count_pos_iff.mpr hp; omega
+        · obtain ⟨e, he, hpe⟩ := List.mem_flatMap.mp hp
+          have := nat_le_sum_of_mem (List.mem_map.mpr ⟨e, he, rfl⟩ : e.ws.count g.a ∈ G.map fun e => e.ws.count g.a)
+          have := List.count_pos_iff.mpr hpe; omega
+    by_cases htg : Tight g
+    rotate_left
+    · -- a number object of count 0: nothing changes
+      obtain ⟨c, hcn, hk⟩ := hc.num_of_loose htg
+      obtain ⟨rfl, -⟩ := hk.eq_zero fun h => htg (.inl h)
+      have hcs := hcn.size
+      refine .inr ⟨_, by
+        rw [hinc]
+        exact incFnLit_zero hT ⟨UInt64.ofNat g.a⟩ m fi (by rw [hP]; exact hc.even)
+          (by rw [hP]; exact hc.ne0) (by rw [hP]; exact hc.obj.scalarAt (by omega) (by omega) hcn.count), rfl, ?_,
+        hfr0 m⟩
+      exact (h.frame ((DFrame.depth [] m _).trans (DFrame.popFrame [] _ _) (by simp)) (by simp)
+        (by simp)).reT hg htg (fun c hc => refs_cons_ne hc) fun p hp => List.mem_cons.mp hp
+    obtain ⟨k, hk⟩ : ∃ k, refs G Tk g.a = k + 1 := ⟨refs G Tk g.a - 1, by omega⟩
+    have hgs := hc.size
+    have hcnt : ScalarAt m g.a 4 (k + 1) := hc.obj.scalarAt (by omega) (by omega) (hk ▸ hc.count htg)
+    rw [hinc]
+    refine (incFnLit_count_chk (T := T) hT hmx ⟨UInt64.ofNat g.a⟩ m fi
+      (by rw [hP]; exact hc.even) (by rw [hP]; exact hc.ne0) (by rw [hP]; exact hcnt)).mono ?_
+    rintro _ ⟨-, m', rfl, hsc, hso⟩
+    rw [hP] at hsc hso
+    refine ⟨rfl, ?_, ?_⟩
     · have h1 : CHeapX X U ({ m with depth := m.depth + 1 } : MemoryState) G Tk :=
         h.frame (DFrame.depth [] m _) (by simp) (by simp)
       exact (h1.incr hg htg hso hk (BytesVal.of_scalarAt hsc)).frame (DFrame.popFrame [] _ _) (by simp)

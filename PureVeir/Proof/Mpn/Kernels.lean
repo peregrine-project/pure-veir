@@ -17,8 +17,8 @@ byte outside the result array and the rest of the memory state are unchanged (`W
 `KernelReads E` is the read footprint: the outcome of a kernel depends only on the bytes it may
 read. It is a structure of its own, because no kernel theorem gives it.
 
-The names, the argument order and the sign word of `mpn_cmp_ct` are those of the byte theorems (row
-the compiler's repository). The value returned by the
+The names, the argument order and the sign word of `mpn_cmp_ct` are those of the byte theorems of
+the compiler's repository. The value returned by the
 kernels without a result is open.
 
 `kernelOracle` is an oracle that meets both structures (`kernelOracle_models`,
@@ -211,7 +211,7 @@ def LinearReads (f : Ext) : Prop :=
     ReadsOnly f (args3 rp ap bp n) m (fun b => InRange ap (8 * n) b ∨ InRange bp (8 * n) b)
       rp (8 * n)
 
-/-- **The read footprint of the kernels.** No kernel theorem gives it: the bridge row has to prove
+/-- **The read footprint of the kernels.** No kernel theorem gives it: the bridge to the byte theorems has to prove
     it or to keep it as a hypothesis. The entry points of the runtime do not need it. -/
 structure KernelReads (E : CallOracle) : Prop where
   add : LinearReads (E (sym addName))

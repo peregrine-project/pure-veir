@@ -281,10 +281,7 @@ structure PSim (ds dr : List (Decl .impure)) (ss : List Sk) : Prop where
 
 /-- The builtins compute on numbers. -/
 theorem primRes_nums {f : Name} (hf : f ∈ natPrimsC) {vs : List IVal} {w : IVal}
-    (h : primRes f vs = some w) : (∃ ns : List Nat, vs = ns.map IVal.num) ∧ ∃ m, w = .num m := by
-  refine ⟨?_, primRes_num hf h⟩
-  rcases primRes_shape hf h with ⟨a, b, rfl⟩ | ⟨a, rfl⟩
-  · exact ⟨[a, b], rfl⟩
-  · exact ⟨[a], rfl⟩
+    (h : primRes f vs = some w) : (∃ ns : List Nat, vs = ns.map IVal.num) ∧ ∃ m, w = .num m :=
+  ⟨primRes_shape hf h, primRes_num hf h⟩
 
 end PureVeir.Proof.RcMain.Live.Reu

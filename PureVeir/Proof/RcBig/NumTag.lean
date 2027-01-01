@@ -11,7 +11,7 @@ import all Lean.Compiler.LCNF.Basic
 
 Facts on the builtins that do not depend on the counted heap: `numTag` and `tagAt_numG` (the tag that the
 emitted `cases` reads from a number of any size), `regs_mapM_mem` (the registers of the arguments),
-`primRes_args` (the builtins of `natPrimsC` take numbers), `rvList_nums` (their arguments are pointers to numbers). The rules that use them are in `RcFree`.
+`rvList_nums` (the arguments of a builtin of `natPrimsC` are words or pointers to numbers). The rules that use them are in `RcFree`.
 -/
 
 @[expose] public section
@@ -56,41 +56,32 @@ theorem tagAt_numG {R : RtCtx} {n : Nat} (m₀ : MemoryState) (p : Pointer) (hin
     have := (hinv.2 o ho).2 (by omega)
     omega
 
-/-- The builtins of `natPrimsC` take numbers, as objects. -/
-theorem primRes_args {f : Name} (hf : f ∈ natPrimsC) {ps : List RTy} {rt : RTy}
-    (hs : builtinSig f = some (ps, rt)) {vs : List IVal} {w : IVal} (h : primRes f vs = some w) :
-    ∃ ns : List Nat, ps = ns.map (fun _ => RTy.obj) ∧ vs = ns.map IVal.num := by
-  revert f
-  simp only [natPrimsC, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
-  and_intros
-  all_goals
-    intro hs h
-    simp only [builtinSig, Option.some.injEq, Prod.mk.injEq] at hs
-    obtain ⟨rfl, rfl⟩ := hs
-    first
-      | (obtain ⟨a, b, h, -⟩ := primRes_natPrims rfl rfl h; exact ⟨[a, b], rfl, h⟩)
-      | (obtain ⟨a, h, -⟩ := primRes_log2 h; exact ⟨[a], rfl, h⟩)
-
-/-- Arguments related to numbers: each is a pointer to a number, and they stay related in a memory in which each of them
-    has its number. -/
-theorem rvList_nums {R : RtCtx} {m : MemoryState} {ns : List Nat} {args : List RuntimeValue}
-    (h : RvListT R m (ns.map fun _ => RTy.obj) (ns.map IVal.num) args) :
-    (∀ v ∈ args, ∃ (p : Pointer) (a : Nat), v = .addr (.val p) ∧ NatObj R.nat m p.address.toNat a) ∧
+/-- Arguments related to numbers, at any signature: a pointer among them is a number, a word is related in every memory; so they
+    stay related in a memory in which each pointer has its number. -/
+theorem rvList_nums {R : RtCtx} {m : MemoryState} {ps : List RTy} {ns : List Nat} {args : List RuntimeValue}
+    (h : RvListT R m ps (ns.map IVal.num) args) :
+    (∀ p : Pointer, .addr (.val p) ∈ args → ∃ a : Nat, NatObj R.nat m p.address.toNat a) ∧
       ∀ m', (∀ (p : Pointer) (a : Nat), .addr (.val p) ∈ args → NatObj R.nat m p.address.toNat a →
-        NatObj R.nat m' p.address.toNat a) → RvListT R m' (ns.map fun _ => RTy.obj) (ns.map IVal.num) args := by
+        NatObj R.nat m' p.address.toNat a) → RvListT R m' ps (ns.map IVal.num) args := by
   obtain ⟨h1, h2, h3⟩ := h
-  refine ⟨fun v hv => ?_, fun m' hm => ⟨h1, h2, fun i a b c => ?_⟩⟩
-  · obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hv
-    have := h3 i (by simp at h1 h2 ⊢; omega) (by simp at h1 h2 ⊢; omega) (by simp at h1 h2 ⊢; omega)
-    simp only [List.getElem_map] at this
-    obtain ⟨p, e, hp⟩ := rv_obj_num this
-    exact ⟨p, _, e, hp⟩
+  refine ⟨fun p hv => ?_, fun m' hm => ⟨h1, h2, fun i a b c => ?_⟩⟩
+  · obtain ⟨i, hi, he⟩ := List.mem_iff_getElem.mp hv
+    have := h3 i (by omega) hi (by omega)
+    simp only [List.getElem_map, he] at this
+    generalize ps[i] = t at this
+    cases t with
+    | u w => obtain ⟨b, e, -⟩ := rv_u_num' this; cases e
+    | obj => obtain ⟨p', e, hp⟩ := rv_obj_num this; cases e; exact ⟨_, hp⟩
   · have := h3 i a b c
     simp only [List.getElem_map] at this ⊢
-    obtain ⟨p, e, hp⟩ := rv_obj_num this
-    have hmem : args[i] ∈ args := List.getElem_mem _
-    rw [e] at hmem ⊢
-    simp only [Rv, RObj]
-    exact hm p _ hmem hp
+    generalize ps[i] = t at this ⊢
+    cases t with
+    | u w => exact PureVeir.Proof.Word.rv_u_any this
+    | obj =>
+      obtain ⟨p, e, hp⟩ := rv_obj_num this
+      have hmem : args[i] ∈ args := List.getElem_mem _
+      rw [e] at hmem ⊢
+      simp only [Rv, RObj]
+      exact hm p _ hmem hp
 
 end PureVeir.Proof.RcBig.RcMain

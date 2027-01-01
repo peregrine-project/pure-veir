@@ -19,10 +19,11 @@ namespace PureVeir.Proof.RcMain.Live.Reu
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [LiveB] [BorB]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [LiveB] [BorB] [CntBound]
 
 theorem sim_inc_cntJ {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
-    (fi : Nat) (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
+    (hmx : MaxFails call) (fi : Nat)
+    (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
     {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat}
     {B : Nat} {x : FVarId} {N : Nat} {cc pp : Bool} {k : Code .impure} {h : Purity.impure = .impure}
     {q : String} (hq : env.vars[x]? = some (q, .obj)) (hacc : x ∈ O ∨ x ∈ V) (hN : N ≤ B)
@@ -53,12 +54,12 @@ theorem sim_inc_cntJ {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .inte
     rw [hq] at hq'; cases hq'
     rw [hrv] at hr'; cases hr'
     rw [show B - j = (B - (j + 1)) + 1 by omega] at hmem
-    obtain ⟨m', hrun, hmem'⟩ := hmem.inc hT fi hinc (p := p) (by
+    refine (hmem.inc hT hmx fi hinc (p := p) (by
       rcases h4 with h4 | h4
       · exact .inl (List.mem_append_left _ (List.mem_append_right _ h4))
-      · exact .inr h4) hlt
-    rw [hrun]
-    exact OkOrFail.ok ⟨⟨_, rfl⟩, L, Bw, p, ⟨hnb, h1, h2, ⟨q, hq, hrv, hlt⟩, h4⟩, by
+      · exact .inr h4) hlt).mono ?_
+    rintro r ⟨hr, hmem'⟩
+    exact ⟨⟨_, hr⟩, L, Bw, p, ⟨hnb, h1, h2, ⟨q, hq, hrv, hlt⟩, h4⟩, by
       rw [List.replicate_succ]; exact hmem'⟩
   refine CTripleJ.bind (Q' := fun bs _ n regs m => n₀ ≤ n ∧ AgreeBelow n₀ regs₀ regs ∧ I N m)
     (fun bs => ?_) fun _ => ?_
@@ -184,14 +185,14 @@ theorem sim_oproj_cntJ {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointe
       PtrAt m₁ (g.a + ctorObjOff i) g.ws[i] ∧ CntPre R M U env ρ O V W Tx B [] n₀ regs₀ m₁ ∧
       ∃ m₀ D G K L Bw, g ∈ G ∧ ListRel (VarAddr env regs₀) O L ∧ ListRel (VarAddr env regs₀) V Bw ∧
         CountViewD (U.map CEnt.a) D m₀ m₁ ∧ HeapInv m₀ ∧ VS R M O V W env ρ regs₀ K G m₀ ∧
-        CHeap K U m₁ G (L ++ Tx) ∧ CClosed G (L ++ Tx) ∧ total G (L ++ Tx) + B < 2 ^ 32 ∧
+        CHeap K U m₁ G (L ++ Tx) ∧ CClosed G (L ++ Tx) ∧ total G (L ++ Tx) + B < CntBound.W ∧
         (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (L ++ Tx) ++ G.flatMap CEnt.ws) ∧ RObj R m₀ w g.ws[i]
     let Qin : String → Nat → Regs → MemoryState → Prop := fun r n regs m => n₀ ≤ n ∧ OldName n r ∧
       AgreeBelow n₀ regs₀ regs ∧ m = m₁ ∧ ∃ (g : CEnt) (hi : i < g.ws.length),
         regs r = some (.addr (.val ⟨UInt64.ofNat g.ws[i]⟩)) ∧ g.ws[i] < 2 ^ 64 ∧
         ∃ m₀ D G K L Bw, g ∈ G ∧ ListRel (VarAddr env regs₀) O L ∧ ListRel (VarAddr env regs₀) V Bw ∧
           CountViewD (U.map CEnt.a) D m₀ m₁ ∧ HeapInv m₀ ∧ VS R M O V W env ρ regs₀ K G m₀ ∧
-          CHeap K U m₁ G (L ++ Tx) ∧ CClosed G (L ++ Tx) ∧ total G (L ++ Tx) + B < 2 ^ 32 ∧
+          CHeap K U m₁ G (L ++ Tx) ∧ CClosed G (L ++ Tx) ∧ total G (L ++ Tx) + B < CntBound.W ∧
           (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (L ++ Tx) ++ G.flatMap CEnt.ws) ∧ RObj R m₀ w g.ws[i] ∧
           NamesBelow env n₀ ∧ VarAddr env regs₀ x g.a
     refine CTripleJ.bind (Q' := fun bs r n regs m => Qin r n regs m) (fun bs => ?_) fun r => ?_
@@ -413,7 +414,7 @@ theorem sim_ctor_cntJ (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a m)
       ListRel (VarAddr env regs₀) xs Lxs ∧ ListRel (VarAddr env regs₀) O L' ∧
       ListRel (VarAddr env regs₀) V Bw ∧ CountViewD (U.map CEnt.a) D m₀ m₁ ∧ HeapInv m₀ ∧
       VS R M (xs ++ O) V W env ρ regs₀ K G m₀ ∧ CHeap K U m₁ G (Lxs ++ (L' ++ Tx)) ∧
-      CClosed G (Lxs ++ (L' ++ Tx)) ∧ total G (Lxs ++ (L' ++ Tx)) + B < 2 ^ 32 ∧
+      CClosed G (Lxs ++ (L' ++ Tx)) ∧ total G (Lxs ++ (L' ++ Tx)) + B < CntBound.W ∧
       (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (Lxs ++ (L' ++ Tx)) ++ G.flatMap CEnt.ws)
     let Mid : String → Nat → Regs → MemoryState → Prop := fun r n regs m => ∃ qs : List Pointer,
       (n₀ ≤ n ∧ OldName n r ∧ AgreeBelow n₀ regs₀ regs ∧
@@ -533,7 +534,7 @@ theorem sim_ctor_cntJ (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a m)
         hch', hcl', ?_, ?_⟩
       · have htot' := htot
         change total _ (P.address.toNat :: (L' ++ Tx)) = _ at htot'
-        change total _ (P.address.toNat :: (L' ++ Tx)) + (B - 1) < 2 ^ 32
+        change total _ (P.address.toNat :: (L' ++ Tx)) + (B - 1) < CntBound.W
         rw [htot']; omega
       · intro p hp
         rcases hBw p hp with h1 | h1
@@ -615,7 +616,7 @@ theorem sim_ctor0_cntJ {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt}
         · exact hcl q (List.mem_append_right _ hq)
       · have : total G (boxWord ci.cidx :: (L ++ Tx)) = total G (L ++ Tx) + 1 := by
           simp only [total, List.length_cons]; omega
-        change total G (boxWord ci.cidx :: (L ++ Tx)) + (B - 1) < 2 ^ 32
+        change total G (boxWord ci.cidx :: (L ++ Tx)) + (B - 1) < CntBound.W
         rw [this]; omega
       · intro q hq
         rcases hBw q hq with h1 | h1

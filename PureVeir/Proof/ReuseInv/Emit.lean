@@ -16,7 +16,8 @@ import all Veir.Data.LLVM.Int.Basic
 # The emitted masked reset on a unique object
 
 `resetM23Lit` is the function that `resetMFn P 2 3` emits (the masked reset of a constructor with
-two object fields, both projected; checked by evaluation below): on an object whose count word is
+two object fields, both projected) without the check of the header (`Header.lean`: on an object with
+two fields the check changes no result): on an object whose count word is
 `1` it stores `m_other := 0` and returns the object (`resetM23_unique`), which is the store of
 `reset_unique`; so the emitted reset keeps the counting invariant with the object detached and
 its memory the token (`resetM23_cheap`).
@@ -30,7 +31,7 @@ open Veir Veir.Data PureVeir.Compiler PureVeir.Impure
 
 variable {T : MTy → TypeAttr} {call : CallOracle}
 
-/-- The emitted `_rcb_resetm.2.3`. -/
+/-- `_rcb_resetm.2.3` without the check of the header. -/
 def resetM23Lit : MFunc :=
   { name := "_rcb_resetm.2.3", params := [MTy.ptr], ret := MTy.ptr,
     blocks := [
@@ -48,11 +49,6 @@ def resetM23Lit : MFunc :=
                  MOp.call "v12" MTy.ptr "pg_dec" [("x0", MTy.ptr)],
                  MOp.const "c13" (MTy.i 64) 1, MOp.cast "v14" "inttoptr" (MTy.i 64) MTy.ptr "c13"],
         term := MTerm.ret ("v14", MTy.ptr) }] }
-
--- The emitter's output is the literal (for a program without declarations; `resetMFn` reads the
--- program only for the context of its code generator).
-#guard (match resetMFn { decl? := fun _ => none, prim? := fun _ => none } 2 3 with
-  | .ok f => f == resetM23Lit | .error _ => false)
 
 theorem ptr_add6 {a : Nat} (ha : a + 6 < 2 ^ 64) :
     gepSem (.val ⟨UInt64.ofNat a⟩) 6 = .val (ptrAt (a + 6)) := by

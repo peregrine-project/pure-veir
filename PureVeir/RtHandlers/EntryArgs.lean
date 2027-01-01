@@ -185,11 +185,23 @@ theorem primLitU_entry {g : Name} {fn : MFunc} (h : primLitU g = some fn) : Entr
   unfold primLitU at h
   split at h <;> (try cases h) <;> (intro b0 more hb; cases hb; rfl)
 
+theorem stubParams_length : ∀ (ps : List RTy) (i : Nat), (Prim.stubParams i ps).length = ps.length
+  | [], _ => rfl
+  | _ :: ps, i => congrArg (· + 1) (stubParams_length ps (i + 1))
+
+/-- The function of a linked primitive has one parameter for each argument, whatever the arity. -/
+theorem linkedFn_entry (e : NatCall) : EntryOK (linkedFn e) := by
+  intro b0 more hb
+  simp only [linkedFn, Prim.stubFn, List.cons.injEq] at hb
+  obtain ⟨rfl, -⟩ := hb
+  simp [linkedFn, Prim.stubFn, stubParams_length]
+
 theorem primLit_entry {g : Name} {fn : MFunc} (h : primLit g = some fn) : EntryOK fn := by
   unfold primLit at h
-  split at h <;> (try cases h) <;> first
-    | (intro b0 more hb; cases hb; rfl)
-    | exact primLitU_entry h
+  split at h <;> (try cases h) <;> try (intro b0 more hb; cases hb; rfl)
+  split at h
+  · cases h; exact linkedFn_entry _
+  · exact primLitU_entry h
 
 /-- **`entryArgsB` holds for the functions of the model of every emitted program.** -/
 theorem entryArgsB_fns2P (Pg : IProg) (ds : List (Decl .impure)) (ns cs ps : List Name)

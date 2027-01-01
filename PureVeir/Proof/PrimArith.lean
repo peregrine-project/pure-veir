@@ -12,8 +12,8 @@ import all Veir.Interpreter.Memory
 (`addFn`, …, written out as `compileBuiltin` emits them) unbox the two arguments, compute on
 64-bit integers, and box the result (`shl`, `or`, `inttoptr`). An argument that is not a box goes
 to the runtime's `lean_nat_big_*` (`big2_natFn`); `Nat.add` calls `lean_big_usize_to_nat` when
-the sum is `2^63` or more (`run_add_ovf`), `Nat.mul` calls `lean_nat_overflow_mul` when a factor
-is `2^31` or more (`run_mul_ovf`); there the result is the runtime's, by its model (`RtModels`).
+the sum is `2^63` or more (`run_add_ovf`), `Nat.mul` calls `lean_nat_overflow_mul` when the product
+is `2^63` or more (`run_mul_ovf`, `mulWide_high`); there the result is the runtime's, by its model (`RtModels`).
 -/
 
 @[expose] public section
@@ -314,136 +314,139 @@ def mulFn (name : String) : MFunc :=
         ops := #[.binop "v9" "lshr" (.i 64) "v2" "c4",
                  .binop "v10" "lshr" (.i 64) "v3" "c4",
                  .const "c11" (.i 64) 0,
-                 .const "c12" (.i 64) 2147483648,
-                 .binop "v13" "or" (.i 64) "v9" "v10",
-                 .icmp "v14" 6 (.i 64) "v13" "c12"],
-        term := .condBr "v14" "mul" [] "omul" [] },
+                 .binop "v12" "sub" (.i 64) "v2" "c4",
+                 .cast "v13" "zext" (.i 64) (.i 128) "v12",
+                 .cast "v14" "zext" (.i 64) (.i 128) "v10",
+                 .binop "v15" "mul" (.i 128) "v13" "v14",
+                 .const "c16" (.i 128) 64,
+                 .binop "v17" "lshr" (.i 128) "v15" "c16",
+                 .cast "v18" "trunc" (.i 128) (.i 64) "v17",
+                 .icmp "v19" 0 (.i 64) "v18" "c11"],
+        term := .condBr "v19" "mul" [] "omul" [] },
       { label := "omul", args := [],
-        ops := #[.call "v15" .ptr "lean_nat_overflow_mul" [("v9", .i 64), ("v10", .i 64)]],
-        term := .ret ("v15", .ptr) },
+        ops := #[.call "v20" .ptr "lean_nat_overflow_mul" [("v9", .i 64), ("v10", .i 64)]],
+        term := .ret ("v20", .ptr) },
       { label := "mul", args := [],
-        ops := #[.binop "v16" "mul" (.i 64) "v9" "v10"],
-        term := .br "box" [("v16", .i 64)] },
-      { label := "box", args := [("n", .i 64)],
-        ops := #[.binop "v17" "shl" (.i 64) "n" "c4",
-                 .binop "v18" "or" (.i 64) "v17" "c4",
-                 .cast "v19" "inttoptr" (.i 64) .ptr "v18"],
-        term := .ret ("v19", .ptr) }] }
+        ops := #[.cast "v21" "trunc" (.i 128) (.i 64) "v15",
+                 .binop "v22" "or" (.i 64) "v21" "c4",
+                 .cast "v23" "inttoptr" (.i 64) .ptr "v22"],
+        term := .ret ("v23", .ptr) }] }
 
-theorem ofNat_or {a b : Nat} (ha : a < 2 ^ 63) (hb : b < 2 ^ 63) :
-    BitVec.ofNat 64 a ||| BitVec.ofNat 64 b = BitVec.ofNat 64 (a ||| b) := by
-  apply BitVec.eq_of_toNat_eq
-  have := Nat.or_lt_two_pow (n := 64) (x := a) (y := b) (by omega) (by omega)
-  simp only [BitVec.toNat_or, BitVec.toNat_ofNat]
-  rw [Nat.mod_eq_of_lt (show a < 2 ^ 64 by omega), Nat.mod_eq_of_lt (show b < 2 ^ 64 by omega),
-    Nat.mod_eq_of_lt this]
+/-- The 128 bits of `2a · b`, from the word `A = 2a + 1`. -/
+def mulWide (A : BitVec 64) (b : Nat) : BitVec 128 :=
+  (A - 1#64).setWidth 128 * (BitVec.ofNat 64 b).setWidth 128
 
-set_option maxHeartbeats 2000000 in
-set_option maxRecDepth 200000 in
+theorem mulWide_toNat {A : BitVec 64} {a b : Nat} (hA : A.toNat = 2 * a + 1) (hb : b < 2 ^ 63) :
+    (mulWide A b).toNat = 2 * (a * b) := by
+  have h := A.isLt
+  have e1 : (A - 1#64).toNat = 2 * a := by
+    simp only [BitVec.toNat_sub, show (1#64).toNat = 1 from rfl]; omega
+  have hab : 2 * a * b < 2 ^ 64 * 2 ^ 63 := Nat.mul_lt_mul'' (by omega) hb
+  rw [mulWide, BitVec.toNat_mul, BitVec.toNat_setWidth, BitVec.toNat_setWidth, e1, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt (show b < 2 ^ 64 by omega), Nat.mod_eq_of_lt (show 2 * a < 2 ^ 128 by omega),
+    Nat.mod_eq_of_lt (show b < 2 ^ 128 by omega), Nat.mod_eq_of_lt (by omega), Nat.mul_assoc]
+
+/-- **The test of the high word is exact**: the word is 0 if and only if the product is below `2^63`. -/
+theorem mulWide_high {A : BitVec 64} {a b : Nat} (hA : A.toNat = 2 * a + 1) (hb : b < 2 ^ 63) :
+    ((mulWide A b >>> 64).setWidth 64 == 0#64) = decide (a * b < 2 ^ 63) := by
+  have h := A.isLt
+  have h1 := mulWide_toNat hA hb
+  have hab : a * b < 2 ^ 63 * 2 ^ 63 := Nat.mul_lt_mul'' (by omega) hb
+  rw [Bool.eq_iff_iff, beq_iff_eq, decide_eq_true_iff, ← BitVec.toNat_inj, BitVec.toNat_setWidth,
+    BitVec.toNat_ushiftRight, h1, Nat.shiftRight_eq_div_pow, show (0#64).toNat = 0 from rfl]
+  omega
+
+/-- The low word with the low bit set is the box of the product. -/
+theorem mulWide_low {A : BitVec 64} {a b : Nat} (hA : A.toNat = 2 * a + 1) (hb : b < 2 ^ 63)
+    (hab : a * b < 2 ^ 63) : ((mulWide A b).setWidth 64 ||| 1#64).toNat = 2 * (a * b) + 1 := by
+  rw [BitVec.toNat_or, BitVec.toNat_setWidth, mulWide_toNat hA hb, Nat.mod_eq_of_lt (by omega),
+    show (1#64).toNat = 1 from rfl]
+  exact (Nat.two_pow_add_eq_or_of_lt (b := 1) (i := 1) (by decide) (a * b)).symm
+
+/-! The operations of `mulFn` on defined words, one equation for each. -/
+
+theorem mul_sub {A : BitVec 64} : LLVM.Int.sub (.val A) (.val 1#64) = .val (A - 1#64) := by
+  simp [LLVM.Int.sub, Id.run]
+theorem mul_zext {x : BitVec 64} (h : 64 < 128) :
+    LLVM.Int.zext (.val x) 128 false h = .val (x.setWidth 128) := by simp [LLVM.Int.zext, Id.run]
+theorem mul_wide {A : BitVec 64} {b : Nat} :
+    LLVM.Int.mul (.val ((A - 1#64).setWidth 128)) (.val ((BitVec.ofNat 64 b).setWidth 128)) =
+      .val (mulWide A b) := by simp only [LLVM.Int.mul, Id.run]; rfl
+theorem mul_shr {x : BitVec 128} : LLVM.Int.lshr (.val x) (.val 64#128) = .val (x >>> 64) := by
+  simp [LLVM.Int.lshr, Id.run]
+theorem mul_trunc {x : BitVec 128} (h : 128 > 64) :
+    LLVM.Int.trunc (.val x) 64 false false h = .val (x.setWidth 64) := by simp [LLVM.Int.trunc, Id.run]
+theorem mul_unbox {p : Pointer} {n : Nat} (h : p.address.toNat = 2 * n + 1) :
+    LLVM.Int.lshr (.val p.address.toBitVec) (.val 1#64) = .val (BitVec.ofNat 64 n) := by
+  simp [LLVM.Int.lshr, Id.run, toBitVec_lshr_one' h]
+
+set_option maxRecDepth 20000 in
+/-- `Nat.mul` of boxes with a product below `2^63`: the box of the product, without a call. -/
+theorem run_mul_eq (T : MTy → TypeAttr) (call : CallOracle) (k : Nat) (name : String)
+    (m : MemoryState) {p q : Pointer} {a b : Nat}
+    (ha : p.address.toNat = 2 * a + 1) (hb : q.address.toNat = 2 * b + 1)
+    (hb' : b < 2 ^ 63) (hs : a * b < 2 ^ 63) :
+    ∃ p' : Pointer, runFuncCFG T call (k + 3) (mulFn name) #[.addr (.val p), .addr (.val q)] m =
+        .ok (({ m with depth := m.depth + 1 } : MemoryState).popFrame m.depth, #[.addr (.val p')]) ∧
+      p'.address.toNat = 2 * (a * b) + 1 := by
+  have hA : p.address.toBitVec.toNat = 2 * a + 1 := ha
+  have hh := mulWide_high hA hb'
+  rw [decide_eq_true hs] at hh
+  obtain ⟨p', h1, h2⟩ := ptrFromInt_val { m with depth := m.depth + 1 }
+    ((mulWide p.address.toBitVec b).setWidth 64 ||| 1#64)
+  refine ⟨p', ?_, h2.trans (mulWide_low hA hb' hs)⟩
+  simp [runFuncCFG, mulFn, natEntry, natBig, bindArgs, runFrom, execOps, execOp, Regs.int, blockOf, bindInto,
+    Regs.set, castSem, binopSem, LLVM.Ptr.toInt, LLVM.Int.and, LLVM.Int.icmp, LLVM.Int.or, Id.run,
+    mul_sub, mul_zext, mul_wide, mul_shr, mul_trunc, mul_unbox ha, mul_unbox hb, hh, h1,
+    toBitVec_and_one ha hb, show LLVM.IntPred.fromNat 0 = some .eq from rfl, LLVM.IntPred.eval]
+
 theorem run_mul (T : MTy → TypeAttr) (call : CallOracle) (k : Nat) (name : String)
     (m : MemoryState) {p q : Pointer} {a b : Nat}
     (ha : p.address.toNat = 2 * a + 1) (hb : q.address.toNat = 2 * b + 1)
-    (ha' : a < 2 ^ 63) (hb' : b < 2 ^ 63) (hs : a ||| b < 2 ^ 31) :
-    ∃ e, runFuncCFG T call (k + 4) (mulFn name) #[.addr (.val p), .addr (.val q)] m = e ∧
+    (_ha' : a < 2 ^ 63) (hb' : b < 2 ^ 63) (hs : a * b < 2 ^ 63) :
+    ∃ e, runFuncCFG T call (k + 3) (mulFn name) #[.addr (.val p), .addr (.val q)] m = e ∧
       OkOrFail e fun r => r.1 = ({ m with depth := m.depth + 1 } : MemoryState).popFrame m.depth ∧
         ∃ p' : Pointer, r.2 = #[.addr (.val p')] ∧ p'.address.toNat = 2 * (a * b) + 1 := by
-  refine ⟨_, rfl, ?_⟩
-  have hor := ofNat_or ha' hb'
-  have hult : (BitVec.ofNat 64 (a ||| b)).ult (2147483648#64) = decide (a ||| b < 2 ^ 31) := by
-    have := Nat.or_lt_two_pow (n := 64) (x := a) (y := b) (by omega) (by omega)
-    simp only [BitVec.ult, BitVec.toNat_ofNat]
-    rw [Nat.mod_eq_of_lt this]
-  have ha2 : a < 2 ^ 31 := Nat.lt_of_le_of_lt Nat.left_le_or hs
-  have hb2 : b < 2 ^ 31 := Nat.lt_of_le_of_lt Nat.right_le_or hs
-  have hab : a * b < 2 ^ 62 := by
-    have := Nat.mul_lt_mul_of_lt_of_le ha2 (Nat.le_of_lt hb2) (by omega : 0 < 2 ^ 31); omega
-  have hmul : BitVec.ofNat 64 a * BitVec.ofNat 64 b = BitVec.ofNat 64 (a * b) := by
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_mul, BitVec.toNat_ofNat]
-    rw [Nat.mod_eq_of_lt (show a < 2 ^ 64 by omega), Nat.mod_eq_of_lt (show b < 2 ^ 64 by omega)]
-  have hbox := box_toNat (x := BitVec.ofNat 64 (a * b)) (by simp; omega)
-  simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show a * b < 2 ^ 64 by omega)] at hbox
-  have hu : (BitVec.ofNat 64 a ||| BitVec.ofNat 64 b).ult (2147483648#64) = true := by
-    rw [hor, hult]; simpa using hs
-  simp only [mulFn, natEntry, natBig, runFuncCFG, bindArgs, runFrom, blockOf, bindInto, List.find?, beq_iff_eq]
-  simp (maxSteps := 2000000) [ runFuncCFG, bindArgs, runFrom, execOps, execOp, Regs.int, blockOf, bindInto,
-    Regs.set, castSem, binopSem, LLVM.Ptr.toInt, LLVM.Int.and, LLVM.Int.icmp, LLVM.Int.lshr,
-    LLVM.Int.sub, LLVM.Int.mul, LLVM.Int.or, LLVM.Int.shl, Id.run, toBitVec_and_one ha hb,
-    toBitVec_lshr_one' ha, toBitVec_lshr_one' hb, show LLVM.IntPred.fromNat 0 = some .eq from rfl,
-    show LLVM.IntPred.fromNat 6 = some .ult from rfl, LLVM.IntPred.eval, hu, hmul, OkOrFail,
-    MemoryState.ptrFromInt, MemoryState.decode]
-  have e1 : UInt64.toNat (OfNat.ofNat (a * b)) = (a * b) % 18446744073709551616 := UInt64.toNat_ofNat
-  have e2 : UInt64.toNat (OfNat.ofNat 1) = 1 := rfl
-  rw [e1, e2]; simpa using hbox
+  obtain ⟨p', h, h'⟩ := run_mul_eq T call k name m ha hb hb' hs
+  exact ⟨_, h, .inr ⟨_, rfl, rfl, p', rfl, h'⟩⟩
 
-set_option maxHeartbeats 2000000 in
-set_option maxRecDepth 200000 in
-/-- The overflow path of `Nat.mul`: a factor of `2^31` or more goes to `lean_nat_overflow_mul`
-   . -/
+set_option maxRecDepth 20000 in
+/-- The overflow path of `Nat.mul`: a product of `2^63` or more goes to `lean_nat_overflow_mul`. -/
 theorem run_mul_ovf (T : MTy → TypeAttr) (call : CallOracle) (k : Nat) (name : String)
     (m : MemoryState) {p q : Pointer} {a b : Nat}
     (ha : p.address.toNat = 2 * a + 1) (hb : q.address.toNat = 2 * b + 1)
-    (ha' : a < 2 ^ 63) (hb' : b < 2 ^ 63) (hs : ¬ a ||| b < 2 ^ 31) :
+    (_ha' : a < 2 ^ 63) (hb' : b < 2 ^ 63) (hs : ¬ a * b < 2 ^ 63) :
     runFuncCFG T call (k + 3) (mulFn name) #[.addr (.val p), .addr (.val q)] m =
       (call (sym "lean_nat_overflow_mul") #[.int 64 (.val (BitVec.ofNat 64 a)), .int 64 (.val (BitVec.ofNat 64 b))]
           { m with depth := m.depth + 1 }) >>= fun r => match r.2.toList with
         | [rv] => .ok (r.1.popFrame m.depth, #[rv])
         | _ => .fail none := by
-  have hor := ofNat_or ha' hb'
-  have hult : (BitVec.ofNat 64 (a ||| b)).ult (2147483648#64) = decide (a ||| b < 2 ^ 31) := by
-    have := Nat.or_lt_two_pow (n := 64) (x := a) (y := b) (by omega) (by omega)
-    simp only [BitVec.ult, BitVec.toNat_ofNat]
-    rw [Nat.mod_eq_of_lt this]
-  have hu : (BitVec.ofNat 64 a ||| BitVec.ofNat 64 b).ult (2147483648#64) = false := by
-    rw [hor, hult]; simpa using hs
-  simp (maxSteps := 2000000) [mulFn, natEntry, natBig, runFuncCFG, bindArgs, runFrom, execOps, execOp, Regs.int, blockOf, bindInto,
-    Regs.set, castSem, binopSem, LLVM.Ptr.toInt, LLVM.Int.and, LLVM.Int.icmp, LLVM.Int.lshr,
-    LLVM.Int.sub, LLVM.Int.mul, LLVM.Int.or, LLVM.Int.shl, Id.run, toBitVec_and_one ha hb,
-    toBitVec_lshr_one' ha, toBitVec_lshr_one' hb, show LLVM.IntPred.fromNat 0 = some .eq from rfl,
-    show LLVM.IntPred.fromNat 6 = some .ult from rfl, LLVM.IntPred.eval, hu]
+  have hh := mulWide_high (A := p.address.toBitVec) ha hb'
+  rw [decide_eq_false hs] at hh
+  simp [runFuncCFG, mulFn, natEntry, natBig, bindArgs, runFrom, execOps, execOp, Regs.int, blockOf, bindInto,
+    Regs.set, castSem, binopSem, LLVM.Ptr.toInt, LLVM.Int.and, LLVM.Int.icmp, Id.run,
+    mul_sub, mul_zext, mul_wide, mul_shr, mul_trunc, mul_unbox ha, mul_unbox hb, hh,
+    toBitVec_and_one ha hb, show LLVM.IntPred.fromNat 0 = some .eq from rfl, LLVM.IntPred.eval]
   rcases call (sym "lean_nat_overflow_mul") #[.int 64 (.val (BitVec.ofNat 64 a)), .int 64 (.val (BitVec.ofNat 64 b))]
     { m with depth := m.depth + 1 } with _ | _ | ⟨m', rs⟩ <;> simp
   rcases h : rs.toList with _ | ⟨rv, _ | ⟨_, _⟩⟩ <;> simp [Regs.set]
 
-set_option maxHeartbeats 2000000 in
-set_option maxRecDepth 200000 in
+set_option maxRecDepth 20000 in
 theorem run_mul_low (T : MTy → TypeAttr) (call : CallOracle) (k : Nat) (hk : k < 3)
     (name : String) (m : MemoryState) {p q : Pointer} {a b : Nat}
     (ha : p.address.toNat = 2 * a + 1) (hb : q.address.toNat = 2 * b + 1) :
     ∃ e, runFuncCFG T call k (mulFn name) #[.addr (.val p), .addr (.val q)] m = .fail e := by
   match k, hk with
   | 0, _ => exact runFuncCFG_zero T call _ _ m
-  | 1, _ => exact ⟨none, by simp [mulFn, natEntry, natBig, runFuncCFG, bindArgs, runFrom, execOps, execOp, Regs.int, blockOf, bindInto,
-      Regs.set, castSem, binopSem, LLVM.Ptr.toInt, LLVM.Int.and, LLVM.Int.icmp, LLVM.Int.lshr,
-      LLVM.Int.mul, LLVM.Int.or, LLVM.Int.shl, Id.run, toBitVec_and_one ha hb,
-      toBitVec_lshr_one' ha, toBitVec_lshr_one' hb, show LLVM.IntPred.fromNat 0 = some .eq from rfl,
-      show LLVM.IntPred.fromNat 6 = some .ult from rfl, LLVM.IntPred.eval]⟩
+  | 1, _ => exact ⟨none, by
+      simp [mulFn, natEntry, natBig, runFuncCFG, bindArgs, runFrom, execOps, execOp, Regs.int, blockOf, bindInto,
+      Regs.set, castSem, binopSem, LLVM.Ptr.toInt, LLVM.Int.and, LLVM.Int.icmp, Id.run, toBitVec_and_one ha hb,
+      show LLVM.IntPred.fromNat 0 = some .eq from rfl, LLVM.IntPred.eval]⟩
   | 2, _ => exact ⟨none, by
-      simp (maxSteps := 2000000) [mulFn, natEntry, natBig, runFuncCFG, bindArgs, runFrom, execOps, execOp, Regs.int, blockOf, bindInto,
-      Regs.set, castSem, binopSem, LLVM.Ptr.toInt, LLVM.Int.and, LLVM.Int.icmp, LLVM.Int.lshr,
-      LLVM.Int.mul, LLVM.Int.or, LLVM.Int.shl, Id.run, toBitVec_and_one ha hb,
-      toBitVec_lshr_one' ha, toBitVec_lshr_one' hb, show LLVM.IntPred.fromNat 0 = some .eq from rfl,
-      show LLVM.IntPred.fromNat 6 = some .ult from rfl, LLVM.IntPred.eval]⟩
-
-set_option maxHeartbeats 2000000 in
-set_option maxRecDepth 200000 in
-theorem run_mul_three (T : MTy → TypeAttr) (call : CallOracle)
-    (name : String) (m : MemoryState) {p q : Pointer} {a b : Nat}
-    (ha : p.address.toNat = 2 * a + 1) (hb : q.address.toNat = 2 * b + 1)
-    (ha' : a < 2 ^ 63) (hb' : b < 2 ^ 63) (hs : a ||| b < 2 ^ 31) :
-    ∃ e, runFuncCFG T call 3 (mulFn name) #[.addr (.val p), .addr (.val q)] m = .fail e := by
-  have hor := ofNat_or ha' hb'
-  have hult : (BitVec.ofNat 64 (a ||| b)).ult (2147483648#64) = decide (a ||| b < 2 ^ 31) := by
-    have := Nat.or_lt_two_pow (n := 64) (x := a) (y := b) (by omega) (by omega)
-    simp only [BitVec.ult, BitVec.toNat_ofNat]
-    rw [Nat.mod_eq_of_lt this]
-  have hu : (BitVec.ofNat 64 a ||| BitVec.ofNat 64 b).ult (2147483648#64) = true := by
-    rw [hor, hult]; simpa using hs
-  exact ⟨none, by simp (maxSteps := 2000000) [mulFn, natEntry, natBig, runFuncCFG, bindArgs, runFrom, execOps, execOp, Regs.int, blockOf, bindInto,
-      Regs.set, castSem, binopSem, LLVM.Ptr.toInt, LLVM.Int.and, LLVM.Int.icmp, LLVM.Int.lshr,
-      LLVM.Int.mul, LLVM.Int.or, LLVM.Int.shl, Id.run, toBitVec_and_one ha hb,
-      toBitVec_lshr_one' ha, toBitVec_lshr_one' hb, show LLVM.IntPred.fromNat 0 = some .eq from rfl,
-      show LLVM.IntPred.fromNat 6 = some .ult from rfl, LLVM.IntPred.eval, hu]⟩
+      simp [mulFn, natEntry, natBig, runFuncCFG, bindArgs, runFrom, execOps, execOp, Regs.int, blockOf, bindInto,
+      Regs.set, castSem, binopSem, LLVM.Ptr.toInt, LLVM.Int.and, LLVM.Int.icmp, Id.run, toBitVec_and_one ha hb,
+      mul_sub, mul_zext, mul_wide, mul_shr, mul_trunc, mul_unbox ha, mul_unbox hb,
+      show LLVM.IntPred.fromNat 0 = some .eq from rfl, LLVM.IntPred.eval]⟩
 
 theorem impurePrims_mul : impurePrims false ``Nat.mul = (Mono.monoNatPrims false ``Nat.mul).map ofMono := rfl
 
@@ -459,7 +462,7 @@ theorem mul_spec (R : RtCtx) (T : MTy → TypeAttr) :
   by_cases hk : k < 3
   · exact .inl (run_mul_low T call k hk _ m hp hq)
   obtain ⟨k, rfl⟩ : ∃ j, k = j + 3 := ⟨k - 3, by omega⟩
-  by_cases hs : a ||| b < 2 ^ 31
+  by_cases hs : a * b < 2 ^ 63
   case neg =>
     rw [run_mul_ovf T call k _ m hp hq ha hb hs, hw']
     have hx : ∀ n, n < 2 ^ 63 → (BitVec.ofNat 64 n).toNat = n := fun n hn => by
@@ -468,11 +471,8 @@ theorem mul_spec (R : RtCtx) (T : MTy → TypeAttr) :
       (BitVec.ofNat 64 b) (heapInv_depth hinv _)
     rw [hx a ha, hx b hb] at h1
     exact callRet_spec _ rv_num_mono (natRes_post h1)
-  cases k with
-  | zero => exact .inl (run_mul_three T call _ m hp hq ha hb hs)
-  | succ k =>
   obtain ⟨e, he, hok⟩ := run_mul T call k _ m hp hq ha hb hs
-  show OkOrFail (runFuncCFG T call (k + 4) _ #[.addr (.val p), .addr (.val q)] m) _
+  show OkOrFail (runFuncCFG T call (k + 3) _ #[.addr (.val p), .addr (.val q)] m) _
   rw [he]
   refine hok.imp id fun ⟨r, hr, hm, p', hrs, hp'⟩ => ⟨r, hr, ?_⟩
   obtain ⟨m', rs⟩ := r

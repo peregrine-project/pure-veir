@@ -9,13 +9,13 @@ import all Lean.Compiler.LCNF.Basic
 # The worklist of `compileProg`
 
 `compileProg P roots` compiles the names of `ms.refs`, which compilation extends, in at most
-100000 steps. With names left after that it reports an error, so a successful run did all
+`maxNames` steps. With names left after that it reports an error, so a successful run did all
 names; `RunE` still has the bound as a second case, which no longer occurs.
 
 * `WInv`: after `i` steps the first `i` names are done, each with its function (`Comp`); the
   references of the compiled bodies are among the names, and every name is a root or a reference
   of a compiled body; the names are distinct.
-* `compileProg_run`: a successful run ends the first loop with all names done, or after 100000
+* `compileProg_run`: a successful run ends the first loop with all names done, or after `maxNames`
   steps; the functions of the module are those of the names, of the companions, and functions of
   fixed names (`auxNames`). The same for the counted emitter is `compileProgRC_run` (`GateP.lean`).
 -/
@@ -229,7 +229,7 @@ def auxNames : List String :=
 structure RunE (P : IProg) (roots : List Name) (S : Name → Prop) (ap : MFunc) (funcs : List MFunc) :
     Prop where
   ex : ∃ (ms : ModState) (don : Array Name) (fs : Array MFunc) (i : Nat),
-    WInv P roots S ms don fs i ∧ (ms.refs.size ≤ i ∨ i = 100000) ∧
+    WInv P roots S ms don fs i ∧ (ms.refs.size ≤ i ∨ i = maxNames) ∧
     (∀ fn ∈ fs, fn ∈ funcs) ∧
     (∀ g ∈ ms.clos, ∃ fn ∈ funcs, ∃ ms₁ ms₂, compileClo P ms₁ g = .ok (fn, ms₂)) ∧
     ap ∈ funcs ∧
@@ -255,7 +255,7 @@ theorem compileClo_clos {ms ms' : ModState} {f : Name} {fn : MFunc} (h : compile
 structure RunC (P : IProg) (roots : List Name) (S : Name → Prop) (ap : MFunc) (funcs : List MFunc) (cs : List Name) :
     Prop where
   ex : ∃ (ms : ModState) (don : Array Name) (fs : Array MFunc) (i : Nat),
-    WInv P roots S ms don fs i ∧ (ms.refs.size ≤ i ∨ i = 100000) ∧
+    WInv P roots S ms don fs i ∧ (ms.refs.size ≤ i ∨ i = maxNames) ∧
     (∀ fn ∈ fs, fn ∈ funcs) ∧
     (∀ g ∈ ms.clos, ∃ fn ∈ funcs, ∃ ms₁ ms₂, compileClo P ms₁ g = .ok (fn, ms₂)) ∧
     ap ∈ funcs ∧
@@ -338,7 +338,7 @@ theorem compileProg_runC (hP : ProgE S P) (hS : ∀ r ∈ roots, S r) (hn : root
         cases hr
         exact ⟨hi, Nat.le_of_not_lt hge⟩)
     _ 0 _ _ ⟨rfl, WInv.init hS hn⟩ hw
-  have hW : WInv P roots S ms don fs i ∧ (ms.refs.size ≤ i ∨ i = 100000) := by
+  have hW : WInv P roots S ms don fs i ∧ (ms.refs.size ≤ i ∨ i = maxNames) := by
     rcases hI with ⟨h1, h2⟩ | ⟨h1, h2⟩
     · exact ⟨h1, .inl h2⟩
     · refine ⟨h2, .inr ?_⟩
@@ -408,7 +408,7 @@ theorem compileProg_runC (hP : ProgE S P) (hS : ∀ r ∈ roots, S r) (hn : root
       · exact .inr (.inr (.inr (List.mem_append_right _ (List.mem_map.2 ⟨fn, hf, rfl⟩))))
     · exact .inr (.inr (.inr hf))
 
-/-- **A successful run of `compileProg`**: all names are done, or the first loop made 100000 steps
+/-- **A successful run of `compileProg`**: all names are done, or the first loop made `maxNames` steps
     (`RunE`); the module's functions by kind. -/
 theorem compileProg_run (hP : ProgE S P) (hS : ∀ r ∈ roots, S r) (hn : roots.Nodup) {C : Compiled}
     (h : compileProg P roots false false = .ok C) :

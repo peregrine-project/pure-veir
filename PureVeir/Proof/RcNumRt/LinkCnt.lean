@@ -24,7 +24,7 @@ namespace PureVeir.Proof.RcMain.Free.CntLink
 open PureVeir.Proof.RcLink PureVeir.Proof.Mpn.Cnt
 open PureVeir.Proof.Mpn (Ext Wrapper KernelNLA KernelRuns guardOracle guardExt_eq guardExt_not checkedRun
   checkedRun_ok checkedRun_iff checkRes_iff mask_of moduleKernels layer layer_nla noIndFn funcShapedA_sound'
-  kernelNames baseOracle)
+  kernelNames baseOracle checkRes_ok okOrFail_guard)
 open PureVeir.Proof.RcBig.RcLink (binRt binRt_iff binRt_le binRt_ok Fit3 layer_fit3 baseOracle_fit3)
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure PureVeir.Proof
 
@@ -75,6 +75,72 @@ theorem kernelRuns_obj {K : CallOracle} (h : KernelRuns K) : KernelRuns (objK K)
   xor := fun m rp ap bp as bs n hp => objK_ok (h.xor m rp ap bp as bs n hp) fun _ ⟨_, _, w, _⟩ => ⟨w.objects, w.depth⟩
   shift := fun m rp up us sh lo hp => objK_ok (h.shift m rp up us sh lo hp) fun _ ⟨_, _, w, _⟩ => ⟨w.objects, w.depth⟩
 
+/-! ## The kernels on arrays
+
+The contracts of these kernels (`ArrRuns`) are a premise of its own: a program that does not call them has no use for it. The
+runtime of a module uses such a kernel only if `ArrRuns` holds; else a call of it fails in the model (`arrK`). So the theorems on
+modules need no new premise, and say nothing on a run that calls a kernel without its contract. With the contract the filter is
+the identity (`cntKernels_eq`). -/
+
+/-- The contracts go to an oracle that keeps the runs that change no object. -/
+theorem arrRuns_imp {K K' : CallOracle} (h : ArrRuns K)
+    (hi : ∀ (s : ByteArray) (a : Array RuntimeValue) (m : MemoryState) (Q : MemoryState × Array RuntimeValue → Prop),
+      (∀ r, Q r → r.1.objects = m.objects ∧ r.1.depth = m.depth) → OkOrFail (K s a m) Q → OkOrFail (K' s a m) Q) :
+    ArrRuns K' := fun A hA => Prim.StubSig.kernelSpec_guard.mpr fun m hinv hn dst x vs hd hp =>
+  hi _ _ _ _ (fun _ hq => ⟨hq.1.objects, hq.1.depth⟩) (Prim.StubSig.kernelSpec_guard.mp (h A hA) m hinv hn dst x vs hd hp)
+
+theorem arrRuns_obj {K : CallOracle} (h : ArrRuns K) : ArrRuns (objK K) :=
+  arrRuns_imp h fun _ _ _ _ hQ hk => objK_ok hk hQ
+
+open Classical in
+/-- `K`, but the kernels on arrays fail if they do not meet their contracts. -/
+noncomputable def arrK (K : CallOracle) : CallOracle := fun s =>
+  if s ∈ arrKernels.map sym ∧ ¬ ArrRuns K then fun _ _ => .fail none else K s
+
+theorem arrK_ok {K : CallOracle} {s : ByteArray} {a : Array RuntimeValue} {m : MemoryState}
+    {r : MemoryState × Array RuntimeValue} (h : arrK K s a m = .ok r) : K s a m = .ok r := by
+  unfold arrK at h
+  split at h
+  · cases h
+  · exact h
+
+/-- With the contracts the filter is the identity. -/
+theorem arrK_id {K : CallOracle} (h : ArrRuns K) : arrK K = K := by
+  funext s; unfold arrK; rw [ite_eq_right fun hc => hc.2 h]
+
+theorem arrK_runs (K : CallOracle) : ArrRuns (arrK K) := by
+  by_cases h : ArrRuns K
+  · rw [arrK_id h]; exact h
+  · refine fun A hA => Prim.StubSig.kernelSpec_guard.mpr fun m _ _ dst x vs _ _ => .inl ⟨none, ?_⟩
+    unfold arrK
+    rw [ite_eq_left ⟨List.mem_map.2 ⟨_, List.mem_map.2 ⟨A, hA, rfl⟩, rfl⟩, h⟩]
+
+theorem arrK_kernel (K : CallOracle) {n : String} (h : n ∈ kernelNames) : arrK K (sym n) = K (sym n) := by
+  unfold arrK
+  rw [ite_eq_right fun hc => not_arr ((show ∀ n ∈ kernelNames, n ∉ arrKernels by decide) n h) hc.1]
+
+theorem kernelRuns_arrK {K : CallOracle} (h : KernelRuns K) : KernelRuns (arrK K) where
+  add := by rw [arrK_kernel K (by decide)]; exact h.add
+  sub := by rw [arrK_kernel K (by decide)]; exact h.sub
+  mul := by rw [arrK_kernel K (by decide)]; exact h.mul
+  and := by rw [arrK_kernel K (by decide)]; exact h.and
+  ior := by rw [arrK_kernel K (by decide)]; exact h.ior
+  xor := by rw [arrK_kernel K (by decide)]; exact h.xor
+  shift := by rw [arrK_kernel K (by decide)]; exact h.shift
+
+/-- The kernels of the module `M` as its runtime uses them. -/
+noncomputable def cntKernels (M : ModuleEnv vctx) (T : MTy → TypeAttr) : CallOracle := arrK (moduleKernels M T)
+
+theorem cntKernels_runs (hK : KernelRuns (interpretSym M)) : KernelRuns (objK (cntKernels M T)) :=
+  kernelRuns_obj (kernelRuns_arrK (hK.check fun _ => rfl))
+
+theorem cntKernels_arr (M : ModuleEnv vctx) (T : MTy → TypeAttr) : ArrRuns (objK (cntKernels M T)) :=
+  arrRuns_obj (arrK_runs _)
+
+/-- **If the kernels on arrays of the module meet `KernelSpec`, the runtime of the module uses them as they are.** -/
+theorem cntKernels_eq (h : ArrRuns (interpretSym M)) : cntKernels M T = moduleKernels M T :=
+  arrK_id (arrRuns_imp h fun _ _ _ _ _ hk => checkRes_ok hk)
+
 /-! ## The runtime keeps `NLA` -/
 
 theorem baseC_nla (K : CallOracle) : OracleNLA (baseOracleC (objK K)) := by
@@ -82,6 +148,9 @@ theorem baseC_nla (K : CallOracle) : OracleNLA (baseOracleC (objK K)) := by
   unfold baseOracleC at h
   split at h
   · exact pgFreeModel_nla h hm
+  split at h
+  · obtain ⟨-, h1, h2⟩ := objK_iff.mp h
+    exact ⟨hm.of_objects h1 h2, h2⟩
   · unfold baseOracle at h
     split at h
     · exact pgAlloc_nla h hm
@@ -92,7 +161,8 @@ theorem baseC_nla (K : CallOracle) : OracleNLA (baseOracleC (objK K)) := by
 
 theorem cntRuntime_nla {W : Wrapper} (hW : W.Ok) (F : Nat) (K : CallOracle) :
     OracleNLA (cntRuntime W T F (objK K)) :=
-  layer_nla hW (layer_nla hW (layer_nla hW (layer_nla hW (layer_nla hW (baseC_nla K) _) _) _) _) _
+  layer_nla hW (layer_nla hW (layer_nla hW (layer_nla hW (recRuntimeC_ind (P := fun c => OracleNLA c)
+    (layer_nla hW (baseC_nla K) _) (fun _ h => layer_nla hW h _) F) _) _) _) _
 
 /-! ## The runtime of a module -/
 
@@ -100,6 +170,7 @@ theorem cntRuntime_nla {W : Wrapper} (hW : W.Ok) (F : Nat) (K : CallOracle) :
 def cntTy (s : ByteArray) : Option MTy :=
   if s = sym "pg_alloc" then some .ptr else
   if s = sym "pg_free" then some .ptr else
+  if s ∈ arrKernels.map sym then some (.i 64) else
   if s ∈ kernelNames.map sym then some (.i 64) else
   match cntFns.find? (fun fn => sym fn.name == s) with
   | some fn => some fn.ret
@@ -107,8 +178,9 @@ def cntTy (s : ByteArray) : Option MTy :=
 
 /-- **The runtime with counts of the module `M`.** -/
 noncomputable def moduleCnt (M : ModuleEnv vctx) (T : MTy → TypeAttr) (F : Nat) : CallOracle :=
-  cntRuntime (checkedRun T) T F (objK (moduleKernels M T))
+  cntRuntime (checkedRun T) T F (objK (cntKernels M T))
 
+theorem cntTy_arr : ∀ n ∈ arrKernels, cntTy (sym n) = some (.i 64) := by decide +kernel
 theorem cntFns_ty : ∀ fn ∈ cntFns, cntTy (sym fn.name) = some fn.ret := by decide +kernel
 theorem cntFns_noInd : ∀ fn ∈ cntFns, noIndFn fn = true := by decide
 theorem cntTy_ext : ∀ e ∈ rtExterns, cntTy (sym e.name) = some e.ret := by decide +kernel
@@ -135,7 +207,7 @@ theorem layer_le_maskC {F : Nat} {c : CallOracle} (hc : OracleLe c (maskOracle M
 theorem moduleCnt_le_mask (hT : TOK T) (hM : RcHandlers M) (hrun : cntShapesB M T = true) (F : Nat) :
     OracleLe (moduleCnt M T F) (maskOracle M T cntTy) := by
   obtain ⟨pa, hP⟩ := hT.ptr
-  have hb : OracleLe (baseOracleC (objK (moduleKernels M T))) (maskOracle M T cntTy) := by
+  have hb : OracleLe (baseOracleC (objK (cntKernels M T))) (maskOracle M T cntTy) := by
     intro s a m r h
     unfold baseOracleC at h
     split at h
@@ -143,7 +215,15 @@ theorem moduleCnt_le_mask (hT : TOK T) (hM : RcHandlers M) (hrun : cntShapesB M 
       refine mask_of ((hM.free a m).trans h) fun t ht => ?_
       rw [cntTy, ite_eq_right (sym_ne (by decide)), ite_eq_left rfl] at ht
       cases ht; exact pgFree_conf hT h
-    · rename_i hnf
+    rename_i hnf
+    split at h
+    · rename_i har
+      obtain ⟨n, hn, rfl⟩ := List.mem_map.mp har
+      obtain ⟨h1, h2⟩ := checkRes_iff.mp (arrK_ok (objK_iff.mp h).1)
+      refine mask_of h1 fun t ht => ?_
+      rw [cntTy_arr n hn] at ht
+      cases ht; exact h2
+    · rename_i har
       unfold baseOracle at h
       split at h
       · rename_i hs; subst hs
@@ -153,16 +233,18 @@ theorem moduleCnt_le_mask (hT : TOK T) (hM : RcHandlers M) (hrun : cntShapesB M 
       · rename_i hna
         split at h
         · rename_i hk
-          obtain ⟨h1, h2⟩ := checkRes_iff.mp (objK_iff.mp h).1
+          obtain ⟨h1, h2⟩ := checkRes_iff.mp (arrK_ok (objK_iff.mp h).1)
           refine mask_of h1 fun t ht => ?_
-          rw [cntTy, ite_eq_right hna, ite_eq_right hnf, ite_eq_left hk] at ht
+          rw [cntTy, ite_eq_right hna, ite_eq_right hnf, ite_eq_right har, ite_eq_left hk] at ht
           cases ht; exact h2
         · cases h
   have hl : ∀ fn ∈ cntFns, cntTy (sym fn.name) = some fn.ret ∧ FuncLinkMask M T cntTy fn := fun fn hf =>
     ⟨cntFns_ty fn hf, funcLinkMask_of_shaped
       (funcShapedA_sound' (cntFns_noInd fn hf) (List.all_eq_true.mp hrun fn hf))⟩
   exact layer_le_maskC (F := F) (layer_le_maskC (F := F) (layer_le_maskC (F := F) (layer_le_maskC (F := F)
-    (layer_le_maskC (F := F) hb limbFnsC fun fn h => hl fn (by simp [cntFns, h])) midFnsC
+    (recRuntimeC_ind (F := F) (P := fun c => OracleLe c (maskOracle M T cntTy))
+      (layer_le_maskC (F := F) hb limbFnsC fun fn h => hl fn (by simp [cntFns, h]))
+      (fun _ hc => layer_le_maskC (F := F) hc recFnsC fun fn h => hl fn (by simp [cntFns, h])) F) midFnsC
     fun fn h => hl fn (by simp [cntFns, h])) mulFnsC
     fun fn h => hl fn (by simp [cntFns, h])) bigFnsC fun fn h => hl fn (by simp [cntFns, h])) glFnsC
     fun fn h => hl fn (by simp [cntFns, h])
@@ -277,12 +359,14 @@ theorem rcLim_belowN (hT : TOK T) (hM : RcHandlers M)
 
 /-- No entry point of the runtime with counts, and not `pg_free_big`, returns on three arguments. -/
 theorem moduleCnt_fit3 (F : Nat) : Fit3 ("pg_free_big" :: rtNames) (moduleCnt M T F) := by
-  refine layer_fit3 (layer_fit3 (layer_fit3 (layer_fit3 (layer_fit3 (fun n hn a m r h => ?_) limbFnsC
-    (by decide +kernel)) midFnsC (by decide +kernel)) mulFnsC (by decide +kernel)) bigFnsC (by decide +kernel))
+  refine layer_fit3 (layer_fit3 (layer_fit3 (layer_fit3 (recRuntimeC_ind
+    (P := fun c => Fit3 ("pg_free_big" :: rtNames) c) (layer_fit3 (fun n hn a m r h => ?_) limbFnsC
+    (by decide +kernel)) (fun _ hc => layer_fit3 hc recFnsC (by decide +kernel)) F) midFnsC (by decide +kernel))
+    mulFnsC (by decide +kernel)) bigFnsC (by decide +kernel))
     glFnsC (by decide +kernel)
-  have hne : ∀ n ∈ "pg_free_big" :: rtNames, n ≠ "pg_free" := by decide +kernel
+  have hne : ∀ n ∈ "pg_free_big" :: rtNames, n ≠ "pg_free" ∧ n ∉ arrKernels := by decide +kernel
   unfold baseOracleC at h
-  rw [ite_eq_right (sym_ne (hne n hn))] at h
+  rw [ite_eq_right (sym_ne (hne n hn).1), ite_eq_right (not_arr (hne n hn).2)] at h
   exact baseOracle_fit3 (N := "pg_free_big" :: rtNames) _ (by decide +kernel) n hn a m r h
 
 theorem restF_three (F : Nat) {s : ByteArray} {a : Array RuntimeValue} {m : MemoryState}
@@ -333,8 +417,11 @@ theorem restF_below (hT : TOK T) (hM : RcHandlers M) (hrun : cntShapesB M T = tr
     · rename_i he; subst he
       exact ⟨hin h, hco (cntFns_ty freeBigFn (by simp [cntFns, limbFnsC])) h⟩
     · obtain ⟨pa, hP⟩ := hT.ptr
-      rcases (binRt_iff.mp h).1.2 with h1 | rfl
-      case inr => exact ⟨hin (binRt_iff.mp h).2, hco (by decide +kernel) (binRt_iff.mp h).2⟩
+      rcases (binRt_iff.mp h).1.2 with h1 | h1
+      case inr =>
+        obtain ⟨e, he, rfl⟩ := List.mem_map.mp h1
+        exact ⟨hin (binRt_iff.mp h).2, hco ((show ∀ e ∈ natCalls, cntTy (sym e.sym) = some .ptr by decide +kernel) e he)
+          (binRt_iff.mp h).2⟩
       generalize T .ptr = τ at hP hv
       obtain ⟨val, pf⟩ := τ
       simp only at hP; subst hP

@@ -18,7 +18,8 @@ The module that `compileProgRCN` emits contains the number runtime with counts (
   model fails at every fuel and level.
 
 Of the runtime they assume the computed shapes of its functions in `M` (`cntShapesB`) and the contracts of the
-arithmetic kernels (`KernelRuns`). The start memory has no live object of a deeper frame (`NLA`); the memory of a module
+arithmetic kernels (`KernelRuns`). A kernel on arrays that does not meet `KernelSpec` fails in the model, so for a program that
+calls one the theorems say something only with `ArrRuns (interpretSym M)` (`cntKernels_eq`). The start memory has no live object of a deeper frame (`NLA`); the memory of a module
 has none (`nla_ofModule`).
 
 The handler of `pg_free_big` in the knot is the run of its code (`knotCnt`), with its undefined behaviour. So
@@ -39,7 +40,7 @@ open Lean Lean.Compiler.LCNF PureVeir.Impure PureVeir.Compiler Veir Veir.Data Pu
 
 attribute [local instance] cntStart cntMode
 
-/-- `binRt` keeps the contract: of the entry points of `RtCnt`, only `lean_nat_log2` is called on one pointer. -/
+/-- `binRt` keeps the contract: of the entry points of `RtCnt`, only linked primitives are called on one pointer. -/
 theorem rtCnt_bin {N : NatRep} {E : CallOracle} (h : RtCnt N E) : RtCnt N (binRt E) := by
   have h2 : ∀ {s : ByteArray} {P : Nat → Nat → Prop} {op : Nat → Nat → Nat}, CFn2 N (E s) P op →
       CFn2 N (binRt E s) P op := fun hf m p q a b h1 h2 h3 h4 h5 h6 h7 =>
@@ -48,8 +49,8 @@ theorem rtCnt_bin {N : NatRep} {E : CallOracle} (h : RtCnt N E) : RtCnt N (binRt
     fun hf m p q a b h1 h2 h3 h4 h5 h6 h7 => binRt_ok (hf m p q a b h1 h2 h3 h4 h5 h6 h7)
   exact ⟨h2 h.add, h2 h.sub, h2 h.mul, h2 h.div, h2 h.mod, hc h.eq, hc h.lt, hc h.le,
     fun m x h1 h2 => binRt_ok (h.word m x h1 h2), fun m x y h1 => binRt_ok (h.ovf m x y h1),
-    h2 h.pow, h2 h.shiftl, h2 h.shiftr, fun o => h2 (h.bit o), h2 h.gcd,
-    fun m p a h1 h2 h3 => binRt_ok (h.log2 m p a h1 h2 h3)⟩
+    h2 h.shiftr, fun o => h2 (h.bit o),
+    fun e he m xs h1 h2 h3 h4 h5 => binRt_ok (h.calls e he m xs h1 h2 h3 h4 h5)⟩
 
 theorem binRt_nlaC {E : CallOracle} (hE : OracleNLA E) : OracleNLA (binRt (guardOracle E)) :=
   fun s a m r h hm => hE s a m r (guardOracle_le E _ _ _ _ (binRt_le _ _ _ _ _ h)) hm
@@ -66,7 +67,7 @@ variable {vctx : WfIRContext OpCode} {M : ModuleEnv vctx} {T : MTy → TypeAttr}
 theorem knotCnt_eq (hT : TOK T) (F fi : Nat) (fns : List (ByteArray × Nat × MFunc)) (n : Nat) :
     EqNLA (knotCnt M T F fi fns n) (@RcMain.Free.knotRC cntMode (moduleRt hT M F) T fi fns n) := by
   rw [← knotF_rc]
-  have hN := cntRuntime_nla (T := T) (checkedRun_ok T) F (moduleKernels M T)
+  have hN := cntRuntime_nla (T := T) (checkedRun_ok T) F (cntKernels M T)
   exact knotF_eqNLA (hN _) (binRt_nla hN) (binRt_guard _) fi fns n
 
 /-! ## The computed checks -/
@@ -159,9 +160,8 @@ theorem rcCnt_link (hT : TOK T) (hM : RcHandlers M) (hrun : cntShapesB M T = tru
       (RunFreed m.objects.size k) ∧
     ∀ r, knotCnt M T F fi (fueled fuel (tableC ds Cs Bs)) n (sym (mangle (nameStr root))) #[] m = .ok r →
       interpretSym M (sym (mangle (nameStr root))) #[] m = .ok r ∧ RunFreed m.objects.size k r := by
-  have hKr : KernelRuns (objK (moduleKernels M T)) := kernelRuns_obj (hK.check fun _ => rfl)
   have hC : RtCnt cntRep (binRt (guardOracle (moduleCnt M T F))) :=
-    rtCnt_bin (rtCnt_cntRuntime (checkedRun_ok T) hT.int hT.ptr F hKr)
+    rtCnt_bin (rtCnt_cntRuntime (checkedRun_ok T) hT.int hT.ptr F (cntKernels_runs hK) (cntKernels_arr M T))
   obtain ⟨_, h8⟩ := hT.int 8
   obtain ⟨_, h16⟩ := hT.int 16
   obtain ⟨_, h32⟩ := hT.int 32

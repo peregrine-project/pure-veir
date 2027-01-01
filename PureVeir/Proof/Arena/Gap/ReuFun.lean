@@ -270,16 +270,16 @@ theorem reuseLitD_shared {sg8 sg : IntegerType.Signedness}
     (hv : CountViewD (U.map CEnt.a) D m₀ m) (hinv : HeapInv m₀)
     (hh : CHeap K U m G (a :: (ys.map (·.address.toNat) ++ Tx)))
     (hcl : CClosed G (a :: (ys.map (·.address.toNat) ++ Tx)))
-    (hn : 0 < n) (hn256 : n < 256) (hcn0 : ci0.size = n) (hci0 : ci0.cidx < 245)
-    (hrel0 : RObj R m₀ (.ctor ci0 os []) a) (h1 : refs G (a :: (ys.map (·.address.toNat) ++ Tx)) a ≠ 1)
+    (hn : 0 < n) (hn256 : n < 256) {g : CEnt} (hga : a = g.a)
+    (hc : CObj m g (refs G (a :: (ys.map (·.address.toNat) ++ Tx)) a)) {q : Nat} (hq : q < 2 ^ 32)
+    (h1 : refs G (a :: (ys.map (·.address.toNat) ++ Tx)) a ≠ q)
     (hci : ci.cidx < 245) (hyn : ys.length = n) (hcn : ci.size = n) (hus : ci.usize = 0)
     (hss : ci.ssize = 0) (hvl : vs.length = ys.length)
     (hrel : ∀ k (h1 : k < vs.length) (h2 : k < ys.length), RObj R m₀ vs[k] ys[k].address.toNat) :
-    OkOrFail (runFuncCFG T call (f + 4) (reuseLitD ci.cidx n)
+    OkOrFail (runFuncCFG T call (f + 4) (reuseLitD ci.cidx n (q : Int))
         ((RuntimeValue.addr (.val ⟨UInt64.ofNat a⟩) :: ys.map fun q => .addr (.val q)).toArray) m)
       (DRes R K G (ys.map (·.address.toNat)) Tx m₀ (.ctor ci vs [])) := by
-  obtain ⟨g, hgG, rfl, hc, -, -, -, -, -⟩ :=
-    ctor_shape hv hh.toCHeap hcl (by omega) hci0 List.mem_cons_self hrel0
+  subst hga
   have hs : ScalarAt m g.a 4 (refs G (g.a :: (ys.map (·.address.toNat) ++ Tx)) g.a) :=
     hc.obj.scalarAt (by omega) (by have := hc.size; omega) hc.count
   have haL : g.a < 2 ^ 64 := by have := hc.lt; omega
@@ -302,7 +302,7 @@ theorem reuseLitD_shared {sg8 sg : IntegerType.Signedness}
   have hxE : regsE s!"x{0}" = some (.addr (.val ⟨UInt64.ofNat g.a⟩)) := by
     rw [hkeepE _ (fun i => Ne.symm (v_ne_x _ _)) (fun i => Ne.symm (c_ne_x _ _))]; exact hx0
   obtain ⟨regsK, hK, hk3, hkeepK⟩ :=
-    reuse_chk_ne (call := call) hT regsE haL hc.ne0 hxE m hs h1
+    reuse_chk_neq (call := call) hT regsE haL hc.ne0 hxE m hs h1 hq
   have hxK : regsK s!"x{0}" = some (.addr (.val ⟨UInt64.ofNat g.a⟩)) := by
     rw [hkeepK _ (fun i => Ne.symm (k_ne_x _ _))]; exact hxE
   have h01 : ((0#1 : BitVec 1) = 1) = False := by decide
@@ -325,7 +325,7 @@ theorem reuseLitD_shared {sg8 sg : IntegerType.Signedness}
     rw [Regs.set_other _ _ (Ne.symm (k_ne_x _ _)), hkeepK _ (fun i => Ne.symm (k_ne_x _ _)),
       hkeepE _ (fun i => Ne.symm (v_ne_x _ _)) (fun i => Ne.symm (c_ne_x _ _))]
     exact hxs i h
-  have hfb := fresh_block (T := T) hcall ci.cidx n ys hyn hn256 _ hxs' md (reuseLitD ci.cidx n).blocks f
+  have hfb := fresh_block (T := T) hcall ci.cidx n ys hyn hn256 _ hxs' md (reuseLitD ci.cidx n (q : Int)).blocks f
   simp only [runFrom, freshOps, execOps_cons, execOp, Option.pure_def, Interp.bind_ok,
     List.mapM_cons, List.mapM_nil, Option.bind_eq_bind, Option.bind_some, Regs.set_same,
     Interp.pure_eq] at hfb
@@ -343,7 +343,7 @@ theorem reuseLitD_shared {sg8 sg : IntegerType.Signedness}
   exact OkOrFail.ok ⟨P.address.toNat, G', by simp only [hPP], hsub, hcl0, hr.popFrame _⟩
 
 /-- **The reuse that releases the old fields is a callee with all parameters owned.** -/
-theorem reuseLitD_callSpecCB {sg8 sg : IntegerType.Signedness}
+theorem reuseLitD_callSpecCB [CntBound] {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
     {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi : Nat)
@@ -352,18 +352,17 @@ theorem reuseLitD_callSpecCB {sg8 sg : IntegerType.Signedness}
     (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a (pad m))
     {Pg : IProg} {fr : Nat} {Bf : List IVal → Nat}
     {call' : CallOracle} (hre : ∀ args m, call' (sym (mangle (nameStr (RCB.reuseName ci.cidx n)))) args m =
-      runFuncCFG T call (fr + 4) (reuseLitD ci.cidx n) args m)
-    (hdecl : ∀ (ci0 : CtorInfo) (os vs : List IVal), ci0.size = n → vs.length = n →
-      ∃ kn, callDecl Pg kn (RCB.reuseName ci.cidx n) (.ctor ci0 os [] :: vs) = .ok (.ctor ci vs []))
+      runFuncCFG T call (fr + 4) (reuseLitDH ci.cidx n) args m)
+    (hdecl : ∀ (v : IVal) (vs : List IVal), RArg 0 0 v → vs.length = n →
+      ∃ kn, callDecl Pg kn (RCB.reuseName ci.cidx n) (v :: vs) = .ok (.ctor ci vs []))
     (hn : 0 < n) (hn256 : n < 256) (hci : ci.cidx < 245) (hcn : ci.size = n) (hus : ci.usize = 0)
     (hss : ci.ssize = 0) :
     CallSpecCB R Pg call' (RCB.reuseName ci.cidx n) (List.replicate (n + 1) true) Bf
-      (fun vs => ∃ (ci0 : CtorInfo) (os vs' : List IVal), vs = .ctor ci0 os [] :: vs' ∧
-        ci0.size = n ∧ ci0.cidx < 245 ∧ RCVals vs') := by
+      (fun vs => ∃ (v : IVal) (vs' : List IVal), vs = v :: vs' ∧ RArg 0 0 v ∧ RCVals vs') := by
   refine ⟨fun K U G as Tx vs k m m₀ D hv hinv _ hvl hlen hrel has _ hch hcl hbud hpre => ?_⟩
   rw [List.length_replicate] at hlen
   rw [selT_replicate' hlen] at hch hcl hbud
-  obtain ⟨ci0, os, vs', rfl, hcn0, hci0, hrc⟩ := hpre
+  obtain ⟨v, vs', rfl, hv0, hrc⟩ := hpre
   obtain ⟨a, as', rfl⟩ : ∃ a as', as = a :: as' := by
     cases as with
     | nil => simp at hlen
@@ -374,7 +373,8 @@ theorem reuseLitD_callSpecCB {sg8 sg : IntegerType.Signedness}
   have hys : ys.map (·.address.toNat) = as' := ptrs_of as' fun b hb => has b (List.mem_cons_of_mem _ hb)
   have hyn : ys.length = n := by simp [ys, hlen']
   have hvy : vs'.length = ys.length := by simp [ys, hvl']
-  have hrel0 : RObj R m₀ (.ctor ci0 os []) a := hrel 0 (by simp) (by simp)
+  have hrel0 : RObj R m₀ v a := hrel 0 (by simp) (by simp)
+  have haL : a < 2 ^ 64 := has a List.mem_cons_self
   have hrel' : ∀ k (h1 : k < vs'.length) (h2 : k < ys.length),
       RObj R m₀ vs'[k] ys[k].address.toNat := by
     intro k h1 h2
@@ -389,16 +389,44 @@ theorem reuseLitD_callSpecCB {sg8 sg : IntegerType.Signedness}
     simp [ys, List.map_map, Function.comp_def]
   have hh : CHeap K U m G (a :: (ys.map (·.address.toNat) ++ Tx)) := by rw [hys]; exact hch
   have hcl' : CClosed G (a :: (ys.map (·.address.toNat) ++ Tx)) := by rw [hys]; exact hcl
-  obtain ⟨kn, hkn⟩ := hdecl ci0 os vs' hcn0 (by omega)
+  obtain ⟨kn, hkn⟩ := hdecl v vs' hv0 (by omega)
   rw [hre, hargs]
-  have key : OkOrFail (runFuncCFG T call (fr + 4) (reuseLitD ci.cidx n)
+  have key : OkOrFail (runFuncCFG T call (fr + 4) (reuseLitDH ci.cidx n)
       ((RuntimeValue.addr (.val ⟨UInt64.ofNat a⟩) :: ys.map fun q => .addr (.val q)).toArray) m)
       (DRes R K G (ys.map (·.address.toNat)) Tx m₀ (.ctor ci vs' [])) := by
-    by_cases h1 : refs G (a :: (ys.map (·.address.toNat) ++ Tx)) a = 1
-    · exact reuseLitD_inplace hT8 hT hT16 hTp fi hdec hfree (fr + 1) hv hinv hh hcl' hn hn256 hcn0 hci0
-        hrel0 h1 hci hyn hcn hus hss hvy hrc hrel'
-    · exact reuseLitD_shared hT8 hT hT16 hTp fi hdec hfree hcall fr hv hinv hh hcl' hn hn256 hcn0 hci0
-        hrel0 h1 hci hyn hcn hus hss hvy hrel'
+    rcases rarg_shape hv hh.toCHeap hcl' hv0 List.mem_cons_self hrel0 with
+      ⟨hodd, -⟩ | ⟨g, hgG, -, hga, hc, -, -, -⟩
+    · -- a box
+      rw [reuseLitDH_box ci.cidx n ys hyn hodd haL m (fr + 2),
+        reuseLit_freshRun hcall ci.cidx n ys hyn hn256 hodd haL m (fr + 2), ← hyn]
+      have hch0 : CHeap K U ({ m with depth := m.depth + 1 } : MemoryState) G (ys.map (·.address.toNat) ++ Tx) :=
+        (hh.drop (hh.not_mem_of_odd hodd)).frame (DFrame.depth [] m _) (by simp) (by simp)
+      have hcl0 : CClosed G (ys.map (·.address.toNat) ++ Tx) := CClosed.part hcl' (fun e he => he) hch0 hh.sub
+        fun p hp => List.mem_append_left _ (List.mem_cons_of_mem _ hp)
+      refine (fresh_run (fun P m₃ => (m₃.popFrame m.depth, #[RuntimeValue.addr (.val P)])) (hv.depth (m.depth + 1))
+        hinv hch0 hcl0 hci (hyn.trans hcn.symm) (by omega) hus hss hvy hrel' (by omega)).mono ?_
+      rintro r ⟨P, m₃, rfl, hr⟩
+      have hPP : (⟨UInt64.ofNat P.address.toNat⟩ : Pointer) = P := by cases P; simp
+      exact ⟨P.address.toNat, G, by simp only [hPP], List.Sublist.refl _, hcl0, hr.popFrame _⟩
+    · have hc' : CObj m g (refs G (a :: (ys.map (·.address.toNat) ++ Tx)) a) := by rw [hga] at hc ⊢; exact hc
+      have h0 : refs G (a :: (ys.map (·.address.toNat) ++ Tx)) a ≠ 0 := by rw [refs_cons_self]; omega
+      subst hga
+      refine (reuseLitDH_run (call := call) hT8 hT ci.cidx hn256 (by have := hc.lt; omega) hc.ne0 hc.even m
+        (hc.obj.scalarAt (Nat.le_refl _) (by have := hc.size; omega) hc.count) hc.sizeAt h0 ys hyn
+        (fr + 1)).okOrFail ?_
+      by_cases hs1 : g.ws.length = n ∧ refs G (g.a :: (ys.map (·.address.toNat) ++ Tx)) g.a = 1
+      · obtain ⟨hwl, h1⟩ := hs1
+        rw [if_pos hwl]
+        exact reuseLitD_inplace hT8 hT hT16 hTp fi hdec hfree (fr + 1) hv hinv hh hcl' hn hn256 hgG rfl hc' hwl
+          h1 hci hyn hcn hus hss hvy hrc hrel'
+      · have hqi : (if g.ws.length = n then 1 else 0 : Int) = ((if g.ws.length = n then 1 else 0 : Nat) : Int) := by
+          split <;> rfl
+        rw [hqi]
+        exact reuseLitD_shared hT8 hT hT16 hTp fi hdec hfree hcall fr hv hinv hh hcl' hn hn256 rfl hc'
+          (by split <;> decide) (by
+            split
+            · rename_i hn; exact fun h1 => hs1 ⟨hn, h1⟩
+            · exact h0) hci hyn hcn hus hss hvy hrel'
   refine key.mono ?_
   rintro r ⟨p, G₁, hr2, hsub, hcl₁, hp, U', m₀', D', e, h1, h2, h3, h4, h5, h6, h7, -⟩
   have hk0 : Keep G Tx m₀ G₁ m₀ :=

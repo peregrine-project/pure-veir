@@ -66,10 +66,45 @@ def PreJ (P : IProg) (Cs : List Name) (ar : Name → Nat) (ρ : IEnv) (ps : List
   (∀ v ∈ vs, CValP Cs ar v) ∧ ps.length = vs.length ∧
     ∃ n w, evalCode P n (bindParams ρ ps vs) b = .ok w
 
+/-! ## The join points in scope -/
+
+/-- The join points in scope of the ownership check: the name, the credit (its length), the owned free
+    variables of the body, and the token variables that the body takes. -/
+abbrev JCtx := List (FVarId × List Bool × List FVarId × List (FVarId × Nat))
+
+/-- The entry of `j`. -/
+def entJ (K : JCtx) (j : FVarId) : List Bool × List FVarId × List (FVarId × Nat) :=
+  ((K.find? (·.1 == j)).map (·.2)).getD ([], [], [])
+
+def crJ (K : JCtx) (j : FVarId) : List Bool := (entJ K j).1
+def ownJ (K : JCtx) (j : FVarId) : List FVarId := (entJ K j).2.1
+def tokJ (K : JCtx) (j : FVarId) : List (FVarId × Nat) := (entJ K j).2.2
+
+/-- The context of the counting pass for the same join points: a token variable is an owned variable. -/
+def ctxK (K : JCtx) : RC.Ctx :=
+  { isObj := fun _ => true, params := fun _ => none
+    jps := K.map fun e => (e.1, e.2.1, e.2.2.1 ++ e.2.2.2.map Prod.fst) }
+
+theorem entJ_cons (K : JCtx) (i j : FVarId) (e : List Bool × List FVarId × List (FVarId × Nat)) :
+    entJ ((i, e) :: K) j = if i == j then e else entJ K j := by
+  unfold entJ
+  rw [List.find?_cons]
+  cases h : i == j <;> simp
+
+theorem jpFV_ctxK (K : JCtx) (j : FVarId) : (ctxK K).jpFV j = ownJ K j ++ (tokJ K j).map Prod.fst := by
+  unfold RC.Ctx.jpFV ctxK ownJ tokJ entJ
+  dsimp only
+  rw [List.find?_map]
+  have e : ((fun x : FVarId × List Bool × List FVarId => x.1 == j) ∘
+      fun e : FVarId × List Bool × List FVarId × List (FVarId × Nat) =>
+        (e.1, e.2.1, e.2.2.1 ++ e.2.2.2.map Prod.fst)) = fun e => e.1 == j := rfl
+  rw [e]
+  cases K.find? (·.1 == j) <;> rfl
+
 /-- The join point `j`, bound to `.jp ρ₁ xs b` in the evaluation, is the entry `s` of the
     derivation: the premises of `SrcLJ.jmp` for `s`. -/
-structure JOk (Pe : IProg) (Cs : List Name) (ar : Name → Nat) (C : RC.Ctx) (env : Compiler.Env)
-    (ρd : IEnv) (s : JpC) (j : FVarId) (ρ₁ : IEnv) (xs : List FVarId) (b : Code .impure) : Prop where
+structure JOk (Pe : IProg) (Cs : List Name) (ar : Name → Nat) (K : JCtx) (env : Compiler.Env)
+    (ρd : IEnv) (s : JpR) (j : FVarId) (ρ₁ : IEnv) (xs : List FVarId) (b : Code .impure) : Prop where
   find : ρd.find? j = some (.jp s.ρ' s.xs s.body)
   hxs : s.xs = xs
   label : ∃ ps, env.jps[j]? = some (s.l, ps) ∧ (∀ t ∈ ps, t = .obj) ∧ ps.length = xs.length
@@ -77,28 +112,31 @@ structure JOk (Pe : IProg) (Cs : List Name) (ar : Name → Nat) (C : RC.Ctx) (en
   own : ∀ z ∈ s.own, ∃ q, s.envD.vars[z]? = some (q, .obj)
   sub : ∀ x v, s.ρ'.find? x = some v → IVal.FirstClass v →
     ρd.find? x = some v ∧ ∃ e, s.envD.vars[x]? = some e
-  jpFV : C.jpFV j = s.own
-  jpObj : ∀ b ∈ C.jpObj j, b = true
+  ownW : ∀ w ∈ s.ownW, ∃ q, s.envD.vars[w.1]? = some (q, .obj)
+  jpFV : ownJ K j = s.own
+  jpW : tokJ K j = s.ownW
+  jpObj : ∀ b ∈ crJ K j, b = true
   nodup : s.own.Nodup
-  pre : ∀ vs, PreJ Pe Cs ar ρ₁ xs b vs → s.Pre vs ∧ s.Bj vs ≤ costB Pe (bindParams ρ₁ xs vs) b
+  pre : ∀ vs, PreJ Pe Cs ar ρ₁ xs b vs →
+    s.Pre vs ∧ s.Bj vs ≤ costB Pe (bindParams ρ₁ xs vs) b + (crJ K j).length
 
 /-- The invariant of the induction: the types `Γ` are those of `env`; the first-class values of the
     evaluation's `ρe` and the derivation's `ρd` agree and have their types; the join points are
     entries of `Js`; the free variables of the join points are in scope. -/
-structure InvP (Pe : IProg) (Cs : List Name) (ar : Name → Nat) (C : RC.Ctx) (Js : List JpC)
+structure InvP (Pe : IProg) (Cs : List Name) (ar : Name → Nat) (K : JCtx) (Js : List JpR)
     (Γ : TEnv) (env : Compiler.Env) (ρe ρd : IEnv) : Prop where
   ty : ∀ x, (env.vars[x]?).map (·.2) = Γ.find x
   val : ∀ x v, ρe.find? x = some v → IVal.FirstClass v → ∃ t, Γ.find x = some t ∧ VTy Cs ar t v
   fwd : ∀ x v, ρe.find? x = some v → IVal.FirstClass v → ρd.find? x = some v
   bwd : ∀ x v, ρd.find? x = some v → IVal.FirstClass v → ρe.find? x = some v
   jps : ∀ j ρ₁ xs b, ρe.find? j = some (.jp ρ₁ xs b) → Γ.find j = none ∧
-    ∃ s ∈ Js, JOk Pe Cs ar C env ρd s j ρ₁ xs b
-  free : ∀ j, ∀ z ∈ C.jpFV j, Γ.find z ≠ none
+    ∃ s ∈ Js, JOk Pe Cs ar K env ρd s j ρ₁ xs b
+  free : ∀ j, ∀ z ∈ ownJ K j, Γ.find z ≠ none
 
 section
-variable {C : RC.Ctx} {Js : List JpC} {Γ : TEnv} {env : Compiler.Env} {ρe ρd : IEnv}
+variable {K : JCtx} {Js : List JpR} {Γ : TEnv} {env : Compiler.Env} {ρe ρd : IEnv}
 
-theorem InvP.some (h : InvP Pe Cs ar C Js Γ env ρe ρd) {x : FVarId} {t : RTy}
+theorem InvP.some (h : InvP Pe Cs ar K Js Γ env ρe ρd) {x : FVarId} {t : RTy}
     (hx : Γ.find x = Option.some t) : ∃ q, env.vars[x]? = Option.some (q, t) := by
   have := h.ty x
   rw [hx] at this
@@ -109,14 +147,14 @@ theorem InvP.some (h : InvP Pe Cs ar C Js Γ env ρe ρd) {x : FVarId} {t : RTy}
     simp only [Option.map_some, Option.some.injEq] at this
     exact ⟨e.1, by rw [← this]⟩
 
-theorem InvP.none (h : InvP Pe Cs ar C Js Γ env ρe ρd) {x : FVarId}
+theorem InvP.none (h : InvP Pe Cs ar K Js Γ env ρe ρd) {x : FVarId}
     (hx : Γ.find x = Option.none) : env.vars[x]? = Option.none := by
   have := h.ty x
   rw [hx] at this
   simpa using this
 
 /-- A variable with a value in the evaluation, in scope: its value is first-class. -/
-theorem InvP.look (h : InvP Pe Cs ar C Js Γ env ρe ρd) {x : FVarId} {v : IVal} {t : RTy}
+theorem InvP.look (h : InvP Pe Cs ar K Js Γ env ρe ρd) {x : FVarId} {v : IVal} {t : RTy}
     (hx : ρe.find? x = Option.some v) (hΓ : Γ.find x = Option.some t) :
     VTy Cs ar t v ∧ ρd.find? x = Option.some v ∧ IVal.FirstClass v := by
   have hfc : IVal.FirstClass v := by
@@ -128,13 +166,13 @@ theorem InvP.look (h : InvP Pe Cs ar C Js Γ env ρe ρd) {x : FVarId} {v : IVal
   exact ⟨hv, h.fwd x v hx hfc, hfc⟩
 
 /-- `JOk` in a larger scope. -/
-theorem JOk.step {C' : RC.Ctx} {env' : Compiler.Env} {ρd' : IEnv} {s : JpC} {j : FVarId}
-    {ρ₁ : IEnv} {xs : List FVarId} {b : Code .impure} (h : JOk Pe Cs ar C env ρd s j ρ₁ xs b)
+theorem JOk.step {K' : JCtx} {env' : Compiler.Env} {ρd' : IEnv} {s : JpR} {j : FVarId}
+    {ρ₁ : IEnv} {xs : List FVarId} {b : Code .impure} (h : JOk Pe Cs ar K env ρd s j ρ₁ xs b)
     (hv : ∀ (z : FVarId) e, env.vars[z]? = Option.some e → env'.vars[z]? = Option.some e)
     (hd : ∀ (z : FVarId) e, env.vars[z]? = Option.some e → ρd'.find? z = ρd.find? z)
     (hj : ρd'.find? j = ρd.find? j) (hl : env'.jps[j]? = env.jps[j]?)
-    (hfv : C'.jpFV j = C.jpFV j) (ho : C'.jpObj j = C.jpObj j) :
-    JOk Pe Cs ar C' env' ρd' s j ρ₁ xs b where
+    (he : entJ K' j = entJ K j) :
+    JOk Pe Cs ar K' env' ρd' s j ρ₁ xs b where
   find := hj.trans h.find
   hxs := h.hxs
   label := by rw [hl]; exact h.label
@@ -143,16 +181,18 @@ theorem JOk.step {C' : RC.Ctx} {env' : Compiler.Env} {ρd' : IEnv} {s : JpC} {j 
   sub := fun x v hx hfc => by
     obtain ⟨h1, e, he⟩ := h.sub x v hx hfc
     exact ⟨by rw [hd x e (h.henv x e.1 e.2 he)]; exact h1, e, he⟩
-  jpFV := hfv.trans h.jpFV
-  jpObj := by rw [ho]; exact h.jpObj
+  ownW := h.ownW
+  jpFV := by unfold ownJ; rw [he]; exact h.jpFV
+  jpW := by unfold tokJ; rw [he]; exact h.jpW
+  jpObj := by unfold crJ; rw [he]; exact h.jpObj
   nodup := h.nodup
-  pre := h.pre
+  pre := by unfold crJ; rw [he]; exact h.pre
 
 /-- The invariant after `let y`. -/
-theorem InvP.insert (h : InvP Pe Cs ar C Js Γ env ρe ρd) {y : FVarId} {t : RTy} {v : IVal}
+theorem InvP.insert (h : InvP Pe Cs ar K Js Γ env ρe ρd) {y : FVarId} {t : RTy} {v : IVal}
     (hy : Γ.find y = Option.none) (hv : VTy Cs ar t v) {r : String} {env' : Compiler.Env}
     (h1 : env'.vars = env.vars.insert y (r, t)) (h2 : env'.jps = env.jps) :
-    InvP Pe Cs ar C Js ((y, t) :: Γ) env' ((y, v) :: ρe) ((y, v) :: ρd) := by
+    InvP Pe Cs ar K Js ((y, t) :: Γ) env' ((y, v) :: ρe) ((y, v) :: ρd) := by
   have hne : ∀ z e, env.vars[z]? = Option.some e → (y == z) = false := by
     intro z e hz
     refine beq_false_of_ne fun hyz => ?_
@@ -187,7 +227,7 @@ theorem InvP.insert (h : InvP Pe Cs ar C Js Γ env ρe ρd) {y : FVarId} {t : RT
     · rename_i hb
       have hb' : (y == j) = false := by simpa using hb
       obtain ⟨hn, s, hs, hok⟩ := h.jps j ρ₁ xs b hx
-      refine ⟨by rw [TEnv.find_cons, hb']; exact hn, s, hs, hok.step ?_ ?_ ?_ (by rw [h2]) rfl rfl⟩
+      refine ⟨by rw [TEnv.find_cons, hb']; exact hn, s, hs, hok.step ?_ ?_ ?_ (by rw [h2]) rfl⟩
       · intro z e hz
         rw [h1, Std.HashMap.getElem?_insert, hne z e hz]; exact hz
       · intro z e hz
@@ -202,10 +242,10 @@ theorem InvP.insert (h : InvP Pe Cs ar C Js Γ env ρe ρd) {y : FVarId} {t : RT
 /-- The invariant in the body of a join point or declaration: object parameters bound. -/
 theorem InvP.params : ∀ (pl : List (Param .impure)) (names : List String) (ts : List RTy)
     (vs : List IVal) {Γ : TEnv} {env : Compiler.Env} {ρe ρd : IEnv},
-    InvP Pe Cs ar C Js Γ env ρe ρd → names.length = pl.length → ts.length = pl.length →
+    InvP Pe Cs ar K Js Γ env ρe ρd → names.length = pl.length → ts.length = pl.length →
     vs.length = pl.length → (pl.map (·.fvarId)).Nodup → (∀ p ∈ pl.map (·.fvarId), Γ.find p = Option.none) →
     (∀ t ∈ ts, t = .obj) → (∀ v ∈ vs, CValP Cs ar v) →
-    InvP Pe Cs ar C Js (tParams Γ (pl.map (·.fvarId)))
+    InvP Pe Cs ar K Js (tParams Γ (pl.map (·.fvarId)))
       { env with vars := foldVars (pl.zip (names.zip ts)) env.vars }
       (bindParams ρe (pl.map (·.fvarId)) vs) (bindParams ρd (pl.map (·.fvarId)) vs)
   | [], names, ts, vs, Γ, env, ρe, ρd, h, _, _, _, _, _, _, _ => by
@@ -231,14 +271,16 @@ theorem InvP.params : ∀ (pl : List (Param .impure)) (names : List String) (ts 
   | _ :: _, _ :: _, _ :: _, [], _, _, _, _, _, _, _, h, _, _, _, _ => by simp at h
 
 /-- The invariant after the definition of a join point. -/
-theorem InvP.jp (h : InvP Pe Cs ar C Js Γ env ρe ρd) {j : FVarId} {l : String} {ps : List RTy}
-    {xs : List FVarId} {b body : Code .impure} {own : List FVarId} {fl : List Bool}
+theorem InvP.jp (h : InvP Pe Cs ar K Js Γ env ρe ρd) {j : FVarId} {l : String} {ps : List RTy}
+    {xs : List FVarId} {b body : Code .impure} {own : List FVarId} {Wj : List (FVarId × Nat)} {fl : List Bool}
     {Bj : List IVal → Nat} {Pre : List IVal → Prop}
     (hj : Γ.find j = Option.none) (hps : ∀ t ∈ ps, t = .obj) (hpl : ps.length = xs.length)
     (hfl : ∀ b ∈ fl, b = true) (hnd : own.Nodup) (hown : ∀ z ∈ own, InEnv env z)
-    (hpre : ∀ vs, PreJ Pe Cs ar ρe xs b vs → Pre vs ∧ Bj vs ≤ costB Pe (bindParams ρe xs vs) b) :
-    InvP Pe Cs ar { C with jps := (j, fl, own) :: C.jps }
-      ((⟨j, l, env, ρd, xs, body, own, Bj, Pre⟩ : JpC) :: Js) Γ
+    (hWj : ∀ w ∈ Wj, InEnv env w.1)
+    (hpre : ∀ vs, PreJ Pe Cs ar ρe xs b vs →
+      Pre vs ∧ Bj vs ≤ costB Pe (bindParams ρe xs vs) b + fl.length) :
+    InvP Pe Cs ar ((j, fl, own, Wj) :: K)
+      ((⟨⟨j, l, env, ρd, xs, body, own, Bj, Pre⟩, Wj⟩ : JpR) :: Js) Γ
       { env with jps := env.jps.insert j (l, ps) }
       ((j, .jp ρe xs b) :: ρe) ((j, .jp ρd xs body) :: ρd) := by
   have hne : ∀ z t, Γ.find z = Option.some t → (j == z) = false := by
@@ -274,8 +316,10 @@ theorem InvP.jp (h : InvP Pe Cs ar C Js Γ env ρe ρd) {j : FVarId} {l : String
       cases hx
       refine ⟨hj, _, List.mem_cons_self, ?_⟩
       refine { find := by rw [IEnv.find?_cons]; simp, hxs := rfl, label := ⟨ps, by simp, hps, hpl⟩,
-               henv :=fun z q t hz => hz, own := hown, sub := ?_, jpFV := by simp [RC.Ctx.jpFV],
-               jpObj := by simpa [RC.Ctx.jpObj] using hfl, nodup := hnd, pre := hpre }
+               henv :=fun z q t hz => hz, own := hown, ownW := hWj, sub := ?_,
+               jpFV := by simp [ownJ, entJ_cons], jpW := by simp [tokJ, entJ_cons],
+               jpObj := by simpa [crJ, entJ_cons] using hfl, nodup := hnd,
+               pre := by simpa [crJ, entJ_cons] using hpre }
       intro x v hx hfc
       have hx' : ρd.find? x = Option.some v := hx
       obtain ⟨t, ht, -⟩ := h.val x v (h.bwd x v hx' hfc) hfc
@@ -285,25 +329,24 @@ theorem InvP.jp (h : InvP Pe Cs ar C Js Γ env ρe ρd) {j : FVarId} {l : String
     · rename_i hb
       have hb' : (j == j') = false := by simpa using hb
       obtain ⟨hn, s, hs, hok⟩ := h.jps j' ρ₁ xs' b' hx
-      refine ⟨hn, s, List.mem_cons_of_mem _ hs, hok.step (fun _ _ hz => hz) ?_ ?_ ?_ ?_ ?_⟩
+      refine ⟨hn, s, List.mem_cons_of_mem _ hs, hok.step (fun _ _ hz => hz) ?_ ?_ ?_ ?_⟩
       · intro z e hz
         rw [IEnv.find?_cons, hne' z e hz]; rfl
       · rw [IEnv.find?_cons, hb']; rfl
       · rw [Std.HashMap.getElem?_insert, hb']; rfl
-      · simp [RC.Ctx.jpFV, hb']
-      · simp [RC.Ctx.jpObj, hb']
+      · rw [entJ_cons, hb']; rfl
   · intro j' z hz
     by_cases hb : (j == j') = true
-    · have hz' : z ∈ own := by simpa [RC.Ctx.jpFV, hb] using hz
+    · have hz' : z ∈ own := by simpa [ownJ, entJ_cons, hb] using hz
       obtain ⟨q, hq⟩ := hown z hz'
       have := h.ty z
       rw [hq] at this
       rw [← this]; simp
     · refine h.free j' z ?_
-      simpa [RC.Ctx.jpFV, hb] using hz
+      simpa [ownJ, entJ_cons, hb] using hz
 
 /-- The values of arguments with the types `ps`. -/
-theorem InvP.args (h : InvP Pe Cs ar C Js Γ env ρe ρd) :
+theorem InvP.args (h : InvP Pe Cs ar K Js Γ env ρe ρd) :
     ∀ {xs : List FVarId} {vs : List IVal} {ps : List RTy},
       ListRel (fun x v => ρe.find? x = Option.some v) xs vs → xs.map Γ.find = ps.map Option.some →
       ListRel (fun x v => ρd.find? x = Option.some v ∧ IVal.FirstClass v) xs vs ∧
@@ -318,7 +361,7 @@ theorem InvP.args (h : InvP Pe Cs ar C Js Γ env ρe ρd) :
     exact ⟨.cons ⟨hd, hfc⟩ h1, .cons (h.some hp.1) h2⟩
 
 /-- The values of arguments that are object variables. -/
-theorem InvP.argsO (h : InvP Pe Cs ar C Js Γ env ρe ρd) :
+theorem InvP.argsO (h : InvP Pe Cs ar K Js Γ env ρe ρd) :
     ∀ {xs : List FVarId} {vs : List IVal},
       ListRel (fun x v => ρe.find? x = Option.some v) xs vs → (∀ x ∈ xs, Γ.find x = Option.some .obj) →
       ListRel (fun x v => ρd.find? x = Option.some v ∧ IVal.FirstClass v) xs vs ∧
@@ -334,15 +377,15 @@ theorem InvP.argsO (h : InvP Pe Cs ar C Js Γ env ρe ρd) :
 
 end
 /-- The invariant at the start of a declaration's body. -/
-theorem invP_decl {Pe : IProg} {C : RC.Ctx} (hC : C.jps = []) {d : Decl .impure} {tys : List RTy}
+theorem invP_decl {Pe : IProg} {d : Decl .impure} {tys : List RTy}
     {k : Nat} {vs : List IVal} (htl : tys.length = d.params.size) (hobj : ∀ t ∈ tys, t = .obj)
     (hnd : (declParams d).Nodup) (hlen : vs.length = d.params.size) (hvs : ∀ v ∈ vs, CValP Cs ar v) :
-    InvP Pe Cs ar C [] (tParams [] (declParams d)) (paramEnv d tys k)
+    InvP Pe Cs ar [] [] (tParams [] (declParams d)) (paramEnv d tys k)
       (bindParams [] (declParams d) vs) (bindParams [] (declParams d) vs) := by
-  have h0 : InvP Pe Cs ar C [] ([] : TEnv) ({} : Compiler.Env) [] [] :=
+  have h0 : InvP Pe Cs ar [] [] ([] : TEnv) ({} : Compiler.Env) [] [] :=
     ⟨fun x => (by simp [TEnv.find]), fun _ _ h => (by cases h), fun _ _ h => (by cases h),
       fun _ _ h => (by cases h), fun _ _ _ _ h => (by cases h),
-      fun j z h => (by simp [RC.Ctx.jpFV, hC] at h)⟩
+      fun j z h => (by cases h)⟩
   exact InvP.params d.params.toList ((List.range' k d.params.size).map (nm "x")) tys vs h0 (by simp)
     (by simpa using htl) (by simpa using hlen) hnd (fun _ _ => by simp [TEnv.find]) hobj hvs
 end PureVeir.Proof.RcMain.Live.Reu

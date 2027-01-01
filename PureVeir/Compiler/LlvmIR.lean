@@ -48,14 +48,18 @@ def MOp.ll : MOp → String
   | .alloca r n => s!"{llv r} = alloca i8, i64 {llv n}, align 16"
   | .memcpy d s n => s!"call void @llvm.memcpy.p0.p0.i64(ptr {llv d}, ptr {llv s}, i64 {llv n}, i1 false)"
 
+/-- A label as it is printed. In LLVM text labels and registers share one table of names, in `MFunc` they do not, so a block and a
+    register may have one name (`big` in `lean_nat_pow`). No register of the emitter or of the runtime has a dot in its name. -/
+def lll (l : String) : String := l ++ ".bb"
+
 def MTerm.ll : MTerm → String
   | .ret (v, t) => s!"ret {t.ll} {llv v}"
-  | .br d _ => s!"br label {llv d}"
-  | .condBr c t _ f _ => s!"br i1 {llv c}, label {llv t}, label {llv f}"
+  | .br d _ => s!"br label {llv (lll d)}"
+  | .condBr c t _ f _ => s!"br i1 {llv c}, label {llv (lll t)}, label {llv (lll f)}"
   | .switch v ty d cases =>
     let w := match ty with | .i w => w | .ptr => 64
-    let cs := " ".intercalate (cases.map fun (k, l) => s!"{ty.ll} {signedOf w k}, label {llv l}")
-    s!"switch {ty.ll} {llv v}, label {llv d} [ {cs} ]"
+    let cs := " ".intercalate (cases.map fun (k, l) => s!"{ty.ll} {signedOf w k}, label {llv (lll l)}")
+    s!"switch {ty.ll} {llv v}, label {llv (lll d)} [ {cs} ]"
   | .unreachable => "unreachable"
 
 /-- The edges with arguments of a function: target, predecessor, arguments. -/
@@ -76,9 +80,9 @@ def MFunc.ll (f : MFunc) : String :=
         (List.range b.args.length).map fun k =>
           let (v, t) := b.args[k]!
           let ins := (es.filter (·.1 == b.label)).map fun (e : String × String × List MArg) =>
-            s!"[ {llv (e.2.2[k]!).1}, {llv e.2.1} ]"
+            s!"[ {llv (e.2.2[k]!).1}, {llv (lll e.2.1)} ]"
           s!"  {llv v} = phi {t.ll} {", ".intercalate ins}"
-      s!"{b.label}:\n" ++ String.join ((phis ++ b.ops.toList.map (fun (o : MOp) => "  " ++ o.ll) ++
+      s!"{lll b.label}:\n" ++ String.join ((phis ++ b.ops.toList.map (fun (o : MOp) => "  " ++ o.ll) ++
         ["  " ++ b.term.ll]).map (· ++ "\n"))
     hdr ++ String.join body ++ "}\n"
 

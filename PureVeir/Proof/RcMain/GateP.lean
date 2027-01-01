@@ -20,7 +20,7 @@ declarations `root` reaches, after the pass `subD e` that binds the erased argum
 **Why the reached declarations**: `compileProgRC P [root]` compiles the names `root` reaches only.
 A declaration that `root` does not reach can be one the emitter rejects, so `compB ds` does not
 follow from the success of the emitter for all of `ds`; it does for the reached declarations.
-**Why the bound**: `compileProg` ends after 100000 steps without an error, so the check bounds the
+**Why the bound**: `compileProg` ends after `maxNames` steps without an error, so the check bounds the
 number of the reached names.
 -/
 
@@ -90,7 +90,7 @@ def closedB (root : Name) (R : List Name) (ds : List (Decl .impure)) : Bool :=
 /-- The check for a set of names `R`. -/
 def gateR (e : FVarId) (root : Name) (ds : List (Decl .impure)) (R : List Name) : Bool :=
   closedB root R ds &&
-  decide (R.length ≤ 100000) &&
+  decide (R.length ≤ maxNames) &&
   (keep R ds).all (fun d => okD e d && distD d) &&
   rcFragB (dsOf e R ds) (csOf R ds) (bsOf R ds) &&
   (namesC (dsOf e R ds) (csOf R ds) (bsOf R ds)).all (fun s => decide (s ∉ auxNames)) &&
@@ -200,7 +200,7 @@ theorem mem_dsOf_name {f : Name} (hf : f ∈ (dsOf e R ds).map (·.name)) : f �
 structure Gate (e : FVarId) (root : Name) (ds : List (Decl .impure)) (R : List Name) : Prop where
   root_in : root ∈ R
   closed : ∀ f ∈ R, ∀ g ∈ refsN ds f, g ∈ R
-  size : R.length ≤ 100000
+  size : R.length ≤ maxNames
   ok : (keep R ds).all (okD e) = true
   dist : ∀ d ∈ keep R ds, distD d = true
   frag : rcFragB (dsOf e R ds) (csOf R ds) (bsOf R ds) = true
@@ -322,11 +322,6 @@ theorem compileProgRC_run {P : IProg} {roots : List Name} {S : Name → Prop} {C
   · decide +kernel
 
 /-! ## The link -/
-
-theorem primLit_natPrimsC {f : Name} (hf : f ∈ natPrimsC) : (primLit f).isSome = true := by
-  revert f
-  simp only [natPrimsC, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
-  and_intros <;> rfl
 
 theorem compC_of_run {P : IProg} {d : Decl .impure} {ms ms' : ModState} {fn : MFunc}
     {b : Code .impure} (hv : (RC.rcDecl P d true).value = .code b)

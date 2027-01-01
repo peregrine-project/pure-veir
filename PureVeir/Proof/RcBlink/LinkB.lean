@@ -1,9 +1,11 @@
 module
 
 public import PureVeir.Proof.RcBlink.EmitB
+public import PureVeir.Proof.InlineDec.DecFast
 import all PureVeir.Compiler.RC
 import all PureVeir.Compiler.RCBorrow
 import all Lean.Compiler.LCNF.Basic
+import all Init.Data.Repr
 
 /-!
 # The functions of the module of `compileProgRCB` are those of the knot
@@ -320,13 +322,16 @@ theorem rcCheckBB_sound (h : rcCheckBB e root ds projB = true) :
   simp only [rcCheckBB, Bool.and_eq_true, List.all_eq_true, bne_iff_ne] at h
   exact ⟨h.1.1, h.1.2, h.2⟩
 
+/-- The `pg_dec` of the module is `decFnI`: the inline path stands also at its calls of itself. -/
+theorem inlineDec_dec : inlineDec decFnNLit = decFnI := by decide +kernel
+
 /-- `emit_linkB`, and the companions that the emitter lists are those of the table. -/
 theorem emit_linkBC (h : rcCheckBB e root ds projB = true) {C : Compiled}
     (hC : emitRCB0 e root ds projB = .ok C) :
     (compBB (dsOf e (reachD root ds) ds) (sigB root projB (dsOf e (reachD root ds) ds)) projB = true ∧
     (∀ q ∈ tableGB e root ds projB,
       C.module.funcs.find? (fun fn => sym fn.name == q.1) = some (inlineDec q.2)) ∧
-    incFnLit ∈ C.module.funcs ∧ decFnNLit ∈ C.module.funcs) ∧
+    incFnLit ∈ C.module.funcs ∧ decFnI ∈ C.module.funcs) ∧
     ∀ s, s ∈ C.clos.map (·.1) ↔ ∃ g ∈ csOf (reachD root ds) ds, s = mangle (nameStr g) ++ "._clo" := by
   obtain ⟨h1, h2, h3⟩ := rcCheckBB_sound h
   have G := gateR_sound h1
@@ -337,26 +342,25 @@ theorem emit_linkBC (h : rcCheckBB e root ds projB = true) {C : Compiled}
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
       rcases hf with rfl | rfl | rfl | rfl <;> decide +kernel)
   have hi : inlineDec incFnLit = incFnLit := by decide +kernel
-  have hd : inlineDec decFnNLit = decFnNLit := by decide +kernel
   refine ⟨⟨L.comp, fun q hq => ?_, ?_, ?_⟩, fun s => ?_⟩
   · rw [hF, List.find?_map]
     have : ((fun fn : MFunc => sym fn.name == q.1) ∘ inlineDec) = fun fn => sym fn.name == q.1 := by
       funext fn; simp only [Function.comp, inlineDec_name]
     rw [this, L.link q hq]; rfl
   · rw [hF]; exact List.mem_map.2 ⟨incFnLit, by simp, hi⟩
-  · rw [hF]; exact List.mem_map.2 ⟨decFnNLit, by simp, hd⟩
+  · rw [hF]; exact List.mem_map.2 ⟨decFnNLit, by simp, inlineDec_dec⟩
   · rw [hcl, List.mem_map]
     exact ⟨fun ⟨g, h4, h5⟩ => ⟨g, (hcs g).1 h4, h5.symm⟩, fun ⟨g, h4, h5⟩ => ⟨g, (hcs g).2 h4, h5.symm⟩⟩
 
 /-- **From the gate and one successful run of the emitter with borrowed parameters**: the emitter
     accepts every declaration of the program, the function of the module at each symbol of the knot's
     table is `inlineDec` of the table's function, and the module has the knot's `pg_inc` and
-    `pg_dec`. -/
+    the `pg_dec` `decFnI`. -/
 theorem emit_linkB (h : rcCheckBB e root ds projB = true) {C : Compiled}
     (hC : emitRCB0 e root ds projB = .ok C) :
     compBB (dsOf e (reachD root ds) ds) (sigB root projB (dsOf e (reachD root ds) ds)) projB = true ∧
     (∀ q ∈ tableGB e root ds projB,
       C.module.funcs.find? (fun fn => sym fn.name == q.1) = some (inlineDec q.2)) ∧
-    incFnLit ∈ C.module.funcs ∧ decFnNLit ∈ C.module.funcs := (emit_linkBC h hC).1
+    incFnLit ∈ C.module.funcs ∧ decFnI ∈ C.module.funcs := (emit_linkBC h hC).1
 
 end PureVeir.Proof.RcBlink

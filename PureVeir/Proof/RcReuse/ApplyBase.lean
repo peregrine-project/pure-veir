@@ -22,6 +22,72 @@ with a list `X` of exceptions.
 
 @[expose] public section
 
+namespace PureVeir.Proof
+
+open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
+
+variable {T : MTy → TypeAttr} {call : CallOracle}
+
+/-! ## The increment loops of `pg_apply_1` where `pg_inc` fails -/
+
+/-- The address of the captured word `k` in the loops of `pg_apply_1`. -/
+theorem capt_addr {c k nf : Nat} (hc : c + 24 + 8 * nf < 2 ^ 64) :
+    ({ address := (UInt64.ofInt ↑(ptrAt (c + 24)).address.toNat +
+      UInt64.ofInt 8 * UInt64.ofInt ↑k) } : Pointer) = ptrAt (c + 24 + 8 * k) := by
+  rw [ptrAt_address (by omega), uint64_ofInt_nat, uint64_ofInt_nat,
+    show UInt64.ofInt 8 = 8 from rfl]
+  simp only [ptrAt, Pointer.mk.injEq]
+  apply UInt64.toNat_inj.mp
+  simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_ofNat']
+  rw [show UInt64.toNat 8 = 8 from rfl]
+  omega
+
+/-- `apFl_step` where `pg_inc` fails: the loop fails. -/
+theorem apFl_fail {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (f : Nat)
+    (regs : Regs) (m : MemoryState) {c k nf w : Nat} (hc : c + 24 + 8 * nf < 2 ^ 64)
+    (hk : k < nf) (hnf : nf < 65536)
+    (hr : regs "k47" = some (.int 64 (.val (BitVec.ofNat 64 k))))
+    (h7 : regs "v7" = some (.int 64 (.val (BitVec.ofNat 64 nf))))
+    (h16 : regs "a16" = some (.addr (.val (ptrAt (c + 24)))))
+    (hw : PtrAt m (c + 24 + 8 * k) w) {op : Option OperationPtr}
+    (hinc : call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat w⟩)] m = .fail op) :
+    runFrom T call applyRCLit.blocks (f + 2) apFl.ops.toList apFl.term regs m = .fail op := by
+  have hld := llvmLoad_ptr_of_wordAt hw (by omega) hTp
+  have hm8 : BitVec.ofNat 64 k * BitVec.ofNat 64 8 = BitVec.ofNat 64 (8 * k) := ofNat64_mul8' (by omega)
+  have hti : (BitVec.ofNat 64 (8 * k)).toInt = ((8 * k : Nat) : Int) := by
+    rw [BitVec.toInt_eq_toNat_of_lt (by simp; omega)]
+    simp; omega
+  rw [← capt_addr (k := k) hc] at hld
+  simp (maxSteps := 2000000) [apEntry, apPartial, apPu, apPs, apPl, apPlb, apPdone, apFull, apFu,
+    apFs, apFl, apFlb, apFdone, apCall, applyRCLit, runFrom, execOps, execOp, regs_set_apply,
+    Regs.int, binopSem, blockOf, bindInto, Id.run, LLVM.Int.icmp, LLVM.IntPred.eval,
+    LLVM.IntPred.fromNat, LLVM.Int.mul, hr, h7, h16, ofNat64_ult' (by omega : k < 65536) hnf,
+    (show decide (k < nf) = true by simp; omega), hm8, hti, hld, hinc]
+
+/-- `apPl_step` where `pg_inc` fails: the loop fails. -/
+theorem apPl_fail {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (f : Nat)
+    (regs : Regs) (m : MemoryState) {c k nf w : Nat} (hc : c + 24 + 8 * nf < 2 ^ 64)
+    (hk : k < nf) (hnf : nf < 65536)
+    (hr : regs "k30" = some (.int 64 (.val (BitVec.ofNat 64 k))))
+    (h7 : regs "v7" = some (.int 64 (.val (BitVec.ofNat 64 nf))))
+    (h16 : regs "a16" = some (.addr (.val (ptrAt (c + 24)))))
+    (hw : PtrAt m (c + 24 + 8 * k) w) {op : Option OperationPtr}
+    (hinc : call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat w⟩)] m = .fail op) :
+    runFrom T call applyRCLit.blocks (f + 2) apPl.ops.toList apPl.term regs m = .fail op := by
+  have hld := llvmLoad_ptr_of_wordAt hw (by omega) hTp
+  have hm8 : BitVec.ofNat 64 k * BitVec.ofNat 64 8 = BitVec.ofNat 64 (8 * k) := ofNat64_mul8' (by omega)
+  have hti : (BitVec.ofNat 64 (8 * k)).toInt = ((8 * k : Nat) : Int) := by
+    rw [BitVec.toInt_eq_toNat_of_lt (by simp; omega)]
+    simp; omega
+  rw [← capt_addr (k := k) hc] at hld
+  simp (maxSteps := 2000000) [apEntry, apPartial, apPu, apPs, apPl, apPlb, apPdone, apFull, apFu,
+    apFs, apFl, apFlb, apFdone, apCall, applyRCLit, runFrom, execOps, execOp, regs_set_apply,
+    Regs.int, binopSem, blockOf, bindInto, Id.run, LLVM.Int.icmp, LLVM.IntPred.eval,
+    LLVM.IntPred.fromNat, LLVM.Int.mul, hr, h7, h16, ofNat64_ult' (by omega : k < 65536) hnf,
+    (show decide (k < nf) = true by simp; omega), hm8, hti, hld, hinc]
+
+end PureVeir.Proof
+
 namespace PureVeir.Proof.RcMain.Live.Reu
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
@@ -73,18 +139,22 @@ theorem cloFacts0 {R : RtCtx} {U G : List CEnt} {D : List Nat} {m₀ m : MemoryS
     (objects of frame `m.depth + 1` die) and changes no byte outside the count word at `p`. The
     objects of the caller's frame (a stack array of `pg_apply_1`) stay live. -/
 theorem incCall_frames {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    (hmx : MaxFails call)
     (fi : Nat) (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
     {U G : List CEnt} {m : MemoryState} {Tk : List Nat} {p : Nat} (h : CHeapX K X U m G Tk)
-    (hcl : CClosed G Tk) (hp : p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws) (hb : total G Tk + 1 < 2 ^ 32)
-    (hlt : p < 2 ^ 64) :
+    (hcl : CClosed G Tk) (hp : p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws) (hlt : p < 2 ^ 64) :
+    (∃ op, call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m = .fail op) ∨
     ∃ m', call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m =
         .ok (m', #[.addr (.val ⟨UInt64.ofNat p⟩)]) ∧ CHeapX K X U m' G (p :: Tk) ∧ DFrame G m m' ∧
       m'.objects = m.objects.map (fun o => if o.frame = some (m.depth + 1) then { o with live := false } else o) ∧
       m'.depth = m.depth ∧
       (∀ b, b < 2 ^ 64 → (p % 2 = 1 ∨ b < p ∨ p + 4 ≤ b) →
         m'.byte (UInt64.ofNat b) = m.byte (UInt64.ofNat b)) := by
-  obtain ⟨m', hrun, hch', hfr⟩ := incCall_spec hT fi hinc h hcl hp hb hlt
-  refine ⟨m', hrun, hch', hfr, ?_⟩
+  rcases incCall_spec hT hmx fi hinc h hcl hp hlt with hf | ⟨⟨m', rs⟩, hrun, hrs, hch', hfr⟩
+  · exact .inl hf
+  simp only at hrs hch' hfr
+  subst hrs
+  refine .inr ⟨m', hrun, hch', hfr, ?_⟩
   have hP : (⟨UInt64.ofNat p⟩ : Pointer).address.toNat = p := UInt64.toNat_ofNat_of_lt hlt
   have hodd : p % 2 = 1 ∨ p ∈ G.map CEnt.a := by
     rcases hp with hp | hp
@@ -110,12 +180,14 @@ theorem incCall_frames {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .in
     obtain ⟨k, hk⟩ : ∃ k, refs G Tk g.a = k + 1 := ⟨refs G Tk g.a - 1, by omega⟩
     have hgs := hc.size
     have hcnt : ScalarAt m g.a 4 (k + 1) := hc.obj.scalarAt (by omega) (by omega) (hk ▸ hc.count)
-    have htot := refs_le_total G Tk g.a
-    obtain ⟨m'', hrun', -, hso⟩ := incFnLit_count (call := call) hT ⟨UInt64.ofNat g.a⟩ m fi
-      (by rw [hP]; exact hc.even) (by rw [hP]; exact hc.ne0) (by rw [hP]; exact hcnt) (by omega)
+    have hchk := incFnLit_count_chk (T := T) hT hmx ⟨UInt64.ofNat g.a⟩ m fi
+      (by rw [hP]; exact hc.even) (by rw [hP]; exact hc.ne0) (by rw [hP]; exact hcnt)
+    rw [← hinc, hrun] at hchk
+    rcases hchk with ⟨op, hop⟩ | ⟨r, hr, -, m'', hr', -, hso⟩
+    · cases hop
+    cases hr
+    cases hr'
     rw [hP] at hso
-    rw [← hinc, hrun] at hrun'
-    cases hrun'
     refine ⟨?_, rfl, fun b hb hd => ?_⟩
     · simp only [MemoryState.popFrame, hso.objects]
     · have he := hc.even

@@ -28,6 +28,11 @@ namespace PureVeir.Proof.RcMain.Live.Reu
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
+/-- A join point of a derivation whose body also takes token variables from the code around it: `ownW`,
+    each with the number of fields of its cell. -/
+structure JpR extends JpC where
+  ownW : List (FVarId × Nat)
+
 /-- The borrowed variables `Y` of the declaration (parameters and projections), and at its entry the
     live objects `G0`, the caller's references `T0` and the callers' tokens `K0`. -/
 class BorB where
@@ -58,7 +63,7 @@ instance {R : RtCtx} {O : List FVarId} {m : MemoryState} {env : Compiler.Env} {�
       IVal.FirstClass v → ∃ s t rv, env.vars[x]? = some (s, t) ∧ regs s = some rv ∧ Rv R m t v rv) :=
   ⟨fun h => h.old⟩
 
-variable {R : RtCtx} [NoKinds R] {O O' V V' : List FVarId} {W W' : List (FVarId × Nat)} {M m m' m₀ m₀' : MemoryState}
+variable {R : RtCtx} {O O' V V' : List FVarId} {W W' : List (FVarId × Nat)} {M m m' m₀ m₀' : MemoryState}
   {env env' : Compiler.Env} {ρ : IEnv} {regs regs' : Regs} {n : Nat}
 
 theorem Acc.sub {x : FVarId} (h : Acc O' env x) (hO : ∀ x ∈ O', x ∈ O) : Acc O env x :=
@@ -153,7 +158,7 @@ theorem varState_let {x : FVarId} {v : IVal} {r : String} {bt : RTy} {rv : Runti
   varState_letY h hn he ha hr hrel fun h => absurd h hyY
 
 /-- **After a run that keeps what `T` holds**, the variables whose addresses `T` holds are related. -/
-theorem VarState.keep {U G G' : List CEnt} {D Tk T : List Nat} (h : VarState R O m₀ env ρ regs)
+theorem VarState.keep [NoKinds R] {U G G' : List CEnt} {D Tk T : List Nat} (h : VarState R O m₀ env ρ regs)
     (hv : CountViewD (U.map CEnt.a) D m₀ m) (hh : PureVeir.Proof.CHeap U m G Tk) (hcl : CClosed G Tk)
     (hT : ∀ a ∈ T, a % 2 = 1 ∨ a ∈ G.map CEnt.a) (H : Keep G T m₀ G' m₀') (hO : ∀ x ∈ O', x ∈ O)
     (hhe : ∀ x, x ∈ O' ∨ x ∈ BorB.Y → ∀ a, VarAddr env regs x a → Held G T a)
@@ -283,7 +288,7 @@ theorem VS.dropO {x : FVarId} (h : VS R M (x :: O) V W env ρ regs K G m₀) :
   h.sub fun _ hz => hz.imp (List.mem_cons_of_mem _) id
 
 /-- **After a call that keeps what `T` holds**: the variables `O'`, `V'` whose addresses are in `T`. -/
-theorem VS.keep {U : List CEnt} {D Tk T : List Nat} (h : VS R M O V W env ρ regs K G m₀)
+theorem VS.keep [NoKinds R] {U : List CEnt} {D Tk T : List Nat} (h : VS R M O V W env ρ regs K G m₀)
     (hv : CountViewD (U.map CEnt.a) D m₀ m) (hh : PureVeir.Proof.CHeap U m G Tk) (hcl : CClosed G Tk)
     (hT0 : ∀ a ∈ BorB.T0, a ∈ T) (hT : ∀ a ∈ T, a ∈ Tk) (H : Keep G T m₀ G' m₀')
     (hO : ∀ x, x ∈ O' ∨ x ∈ V' → x ∈ O ∨ x ∈ V)
@@ -332,7 +337,7 @@ theorem listRel_addrs (hvs : VarState R O m₀ env ρ regs) :
 
 end
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} [LiveB] [BorB]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} [LiveB] [BorB] [CntBound]
 
 /-- **The invariant of code under the counted heap**: the owned variables `O` (one reference per
     occurrence) hold the addresses `L`, the accessible borrowed variables `V` the addresses `Bw`, `W` are
@@ -465,7 +470,7 @@ theorem compileDecl_cnt_of {N : Bool} {R : RtCtx} [NoKinds R] {Pg : IProg}
     (hbor : ∀ a ∈ selF fl as, Held G Tx a) (hG0 : BorB.G0 = G) (hT0 : BorB.T0 = Tx) (hK0 : BorB.K0 = K)
     (hY : ∀ y ∈ BorB.Y, y ∈ declParams d → y ∈ selF fl (declParams d))
     (hch : CHeap K U m G (selT fl as ++ Tx)) (hcl : CClosed G (selT fl as ++ Tx))
-    (hb : total G (selT fl as ++ Tx) + B < 2 ^ 32) (f : Nat) :
+    (hb : total G (selT fl as ++ Tx) + B < CntBound.W) (f : Nat) :
     OkOrFail (runFuncCFG T call f fn
         (as.map fun a => RuntimeValue.addr (.val ⟨UInt64.ofNat a⟩)).toArray m)
       fun r => ∃ w, (∃ kf, evalCode Pg kf (bindParams [] (declParams d) vs) body = .ok w) ∧

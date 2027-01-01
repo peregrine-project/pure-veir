@@ -91,10 +91,10 @@ theorem rcMain_num_zero [NumM] [NumRt] (hz : NumM.cnt = .zero) (ht : ¬ NumM.tid
 
 /-- The mode of the big-number development: the `pg_dec` of `compileProgRC`, numbers with count 0; the runtime leaves its work
     arrays. -/
-@[reducible] def bigMode' : NumM := ⟨true, .zero, False, False, False, fun _ h => nomatch h⟩
+@[reducible] def bigMode' : NumM := ⟨true, .zero, False, False, False, (fun _ h => nomatch h), false, (fun h => nomatch h)⟩
 
 /-- `compileProgRCN` with the runtime of VeIR functions: the new `pg_dec`, numbers with count 0. -/
-@[reducible] def bigModeN : NumM := ⟨false, .zero, False, False, False, fun h => nomatch h⟩
+@[reducible] def bigModeN : NumM := ⟨false, .zero, False, False, False, (fun h => nomatch h), false, (fun h => nomatch h)⟩
 
 /-- **The run theorem of the big-number development** (`RcBig.RcMain.rcMain_num` for the representation `limbRep` of VeIR's
     runtime). -/

@@ -292,8 +292,17 @@ theorem arity_sub {Q Q' : IProg} (hd : ∀ f, Q'.decl? f = (Q.decl? f).map (subD
   | none => rfl
   | some d => simp only [Option.map_some]; unfold subD; split <;> rfl
 
+/-- The builtins of a program respect the relation of values. -/
+def PrimVR (e : FVarId) (P : IProg) : Prop := ∀ f ar g, P.prim? f = some (ar, g) → ∀ vs vs' w,
+  ListRel (VR e) vs vs' → g vs = some w → ∃ w', g vs' = some w' ∧ VR e w w'
+
+theorem PrimNum.rel {P : IProg} (h : PrimNum P) : PrimVR e P := by
+  intro f ar g hp vs vs' w hvs hg
+  obtain ⟨h1, m, rfl⟩ := h f ar g hp vs w hg
+  exact ⟨.num m, by rw [listRel_nums hvs h1, hg], .num m⟩
+
 theorem sub_aux {Q Q' : IProg} (hd : ∀ f, Q'.decl? f = (Q.decl? f).map (subD e))
-    (hp : Q'.prim? = Q.prim?) (hnum : PrimNum Q) (hok : ∀ f d, Q.decl? f = some d → okD e d = true) :
+    (hp : Q'.prim? = Q.prim?) (hnum : PrimVR e Q) (hok : ∀ f d, Q.decl? f = some d → okD e d = true) :
     ∀ n,
     (∀ b ρ ρ' c v, ER e b ρ ρ' → okC e b c = true → evalCode Q n ρ c = .ok v →
       ∃ v', evalCode Q' (2 * n) ρ' (subK e c) = .ok v' ∧ VR e v v') ∧
@@ -540,9 +549,9 @@ theorem sub_aux {Q Q' : IProg} (hd : ∀ f, Q'.decl? f = (Q.decl? f).map (subD e
             | none => rw [hg] at h; cases h
             | some w =>
               rw [hg] at h; cases h
-              obtain ⟨h1, m, rfl⟩ := hnum f ar g hpf vs _ hg
-              rw [listRel_nums hvs h1, if_pos ‹_›, hg]
-              exact ⟨_, rfl, .num m⟩
+              obtain ⟨w', h1, h2⟩ := hnum f ar g hpf vs vs' _ hvs hg
+              rw [if_pos (by rw [listRel_len hvs]; assumption), h1]
+              exact ⟨w', rfl, h2⟩
           · cases h
     · intro u u' vs vs' v hu hvs h
       show ∃ v', applyVal Q' (2 * n + 1 + 1) u' vs' = .ok v' ∧ VR e v v'
@@ -577,51 +586,8 @@ theorem primNum_progC (ds : List (Decl .impure)) : PrimNum (progC ds) := by
   simp only [progC] at h
   split at h
   · rename_i hf
-    have key : ∀ {f' : Nat → Nat → Val}, impurePrims false f = (Mono.monoNatPrims false f).map ofMono →
-        natPrims false f = some (nat2 f') → (∀ v ∈ vs, ∃ n, v = .num n) ∧ ∃ m, w = .num m := by
-      intro f' h0 h1
-      have h' := h
-      simp only [h0, Mono.monoNatPrims, h1, Option.map_some, ofMono, nat2, Option.some.injEq,
-        Prod.mk.injEq] at h'
-      obtain ⟨har, hg⟩ := h'
-      have hw' := hw
-      rw [← hg] at hw'
-      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hw'
-      obtain ⟨ms, hms, hw'⟩ := hw'
-      match ms, hw' with
-      | [.nat a, .nat b], _ =>
-        obtain rfl := mapM_toMono_nat2 hms
-        have hr : primRes f [.num a, .num b] = some w := by
-          simp only [primRes, h, ← har, List.length_cons, List.length_nil, Nat.zero_add, ite_true]
-          exact hw
-        refine ⟨fun v hv => ?_, primRes_num hf hr⟩
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
-        rcases hv with rfl | rfl <;> exact ⟨_, rfl⟩
-    have key1 : ∀ {f' : Nat → Val}, impurePrims false f = (Mono.monoNatPrims false f).map ofMono →
-        natPrims false f = some (nat1 f') → (∀ v ∈ vs, ∃ n, v = .num n) ∧ ∃ m, w = .num m := by
-      intro f' h0 h1
-      have h' := h
-      simp only [h0, Mono.monoNatPrims, h1, Option.map_some, ofMono, nat1, Option.some.injEq,
-        Prod.mk.injEq] at h'
-      obtain ⟨har, hg⟩ := h'
-      have hw' := hw
-      rw [← hg] at hw'
-      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hw'
-      obtain ⟨ms, hms, hw'⟩ := hw'
-      match ms, hw' with
-      | [.nat a], _ =>
-        obtain rfl := mapM_toMono_nat1 hms
-        have hr : primRes f [.num a] = some w := by
-          simp only [primRes, h, ← har, List.length_cons, List.length_nil, Nat.zero_add, ite_true]
-          exact hw
-        refine ⟨fun v hv => ?_, primRes_num hf hr⟩
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
-        exact ⟨_, hv⟩
-    clear hw
-    simp only [natPrimsC, List.mem_cons, List.not_mem_nil, or_false] at hf
-    -- one goal per entry of the list, whatever its length
-    repeat' first | (rcases hf with rfl | hf) | subst hf
-    all_goals first | exact key rfl rfl | exact key1 rfl rfl
+    have hr := primRes_of_prim hf h hw
+    exact ⟨primRes_all_num hf hr, primRes_num hf hr⟩
   · cases h
 
 theorem subD_name (e : FVarId) (d : Decl .impure) : (subD e d).name = d.name := by
@@ -638,7 +604,7 @@ theorem callDecl_subD {ds : List (Decl .impure)} (hok : ds.all (okD e) = true) {
     congr 2
     funext d
     simp [subD_name]
-  obtain ⟨v', h1, h2⟩ := (sub_aux hd rfl (primNum_progC ds)
+  obtain ⟨v', h1, h2⟩ := (sub_aux hd rfl (primNum_progC ds).rel
     (fun f d hf => List.all_eq_true.1 hok d (IProg.ofDecls_decl hf).1) n).2.2.1 f [] [] _ .nil h
   cases h2
   exact h1

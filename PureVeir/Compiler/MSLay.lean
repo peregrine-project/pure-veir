@@ -8,7 +8,7 @@ public import PureVeir.Compiler.MS
 `Lay bs env R L A pre t`: the terminator `t` of a structured block of the region `R`, whose
 operations so far are `pre`, is laid out in the flat blocks `bs` (an `MFunc`'s blocks) in the flat
 block with label `L` and block arguments `A`; `env` holds the labels of the enclosing levels, the
-innermost first. It extends the relation of WASM-0's calibration sketch
+innermost first. It extends the relation of the flattening sketch
 (`proof/Wasm/sketch/Flatten.lean` of lean-to-lambdabox) to `MOp` blocks with block arguments
 (`MArg`), `branchIf` as `condBr`, `branchTable` as `switch`, `ifte`, returns and `unreachable`;
 calls are straight-line operations (`MOp.call`, `MOp.callInd`) and stay in the operations.

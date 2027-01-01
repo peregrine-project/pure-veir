@@ -47,6 +47,10 @@ theorem powFn_spec (hC : MulCalls call)
   have hva' := hva.mono (extends_depth m (m.depth + 1))
   have hvb' := hvb.mono (extends_depth m (m.depth + 1))
   have hbs := hvb.size
+  have hvx : NatObj limbRep (enter m) x (lval as) := by
+    rcases hva' with ⟨n, h1, h2, rfl⟩ | ⟨d, h1, h2, h3⟩
+    · exact .inl ⟨by rw [lval_singleton]; exact h1, by rw [lval_singleton]; exact h2⟩
+    · exact .inr ⟨h3, h3, d, as, h1, h2, rfl⟩
   -- a product, with `NLA` of the memory after it
   have hmul : ∀ {m1 : MemoryState} {p q a b : Nat}, RtAlloc (enter m) m1 → NLA m1 → p < 2 ^ 64 →
       q < 2 ^ 64 → NatObj limbRep m1 p a → NatObj limbRep m1 q b →
@@ -57,7 +61,8 @@ theorem powFn_spec (hC : MulCalls call)
     · exact .inl h
     · exact .inr ⟨r, h, hMn _ _ _ h hn1, h'⟩
   refine Safe.func (b := powEntry) (rest := [powOne, powHead, powBody, powMul,
-    hopBlock "keep" "next" [("r", .ptr)], powNext, powSqr, powFin, powDone, oomB]) rfl rfl
+    hopBlock "keep" "next" [("r", .ptr)], powNext, powSqr, powFin, powDone, powBig, powBig1, powBase, oomB])
+    rfl rfl
     (P := RetNum m (lval as ^ lval bs)) ?_ F
   have b1 : blockOf powFn.blocks "one" = some powOne := rfl
   have b2 : blockOf powFn.blocks "head" = some powHead := rfl
@@ -84,7 +89,11 @@ theorem powFn_spec (hC : MulCalls call)
     refine ⟨_, rfl, ?_⟩
     run_ops [word_eq (show bs.length < 2 ^ 64 by omega) (show 1 < 2 ^ 64 by decide)]
     refine .ok ⟨bs.length = 1, inferInstance, by run_ops [argBit], fun h => ?_,
-      fun _ => oom_enters hC.limb.alloc rfl hinv' hnla.depth_succ⟩
+      fun h => powBig_enters rfl rfl rfl (by run_ops []) hx (fun hb => ?_)
+        fun _ _ _ => oom_enters hC.limb.alloc rfl hinv' hnla.depth_succ⟩
+    rotate_left
+    · obtain ⟨p1, p2, p3⟩ := pow_base hvx hb (hvb.ne_zero h)
+      exact hret (RtAlloc.refl hinv') hx (.inl (by rw [p1]; exact ⟨p2, p3⟩)) (.inl (by omega))
     obtain ⟨s, rfl⟩ := List.length_eq_one_iff.mp h
     have hs := (limbs_cons.mp hvb.limbs).1
     simp only [Enters, b1, powOne]
@@ -98,10 +107,6 @@ theorem powFn_spec (hC : MulCalls call)
     refine .ok ?_
     simp only [Exits, Enters, b2, powHead]
     run_ops [bindInto, Option.map_some]
-    have hvx : NatObj limbRep (enter m) x (lval as) := by
-      rcases hva' with ⟨n, h1, h2, rfl⟩ | ⟨d, h1, h2, h3⟩
-      · exact .inl ⟨by rw [lval_singleton]; exact h1, by rw [lval_singleton]; exact h2⟩
-      · exact .inr ⟨h3, h3, d, as, h1, h2, rfl⟩
     refine hloop 64 _ _ ⟨RtAlloc.refl hinv', hnla.depth_succ, 3, x, 1, lval as, s, by run_ops [],
       by run_ops [], by run_ops [], by decide, hx, .inl ⟨by decide, rfl⟩, hvx, hs, hs, ?_, .inl rfl⟩
     rw [Nat.one_mul, lval_singleton]

@@ -20,7 +20,7 @@ the representation `cntRep`. The hypothesis on the runtime is its contract `RtCn
 namespace PureVeir.Proof.RcMain.Free
 
 open PureVeir.Proof.RcBig (enterF)
-open PureVeir.Proof.RcBig.RcMain (primRes_args rvList_nums)
+open PureVeir.Proof.RcBig.RcMain (rvList_nums)
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
 variable [NumM] [NumRt]
@@ -72,19 +72,16 @@ theorem primSpecC_knot [LiveB] {R : RtCtx} (hR : R.nat = cntRep) (hC : RtCnt cnt
   | zero => exact .inl ⟨none, knotRC_zero_fn h1 h2 h3 h4 h5 _ m⟩
   | succ n =>
     rw [knotRC_succ_fn h1 h2 h3 h4 (hfn fn hl)]
-    obtain ⟨ns, rfl, rfl⟩ := primRes_args hf hs.2.2 hres
-    obtain ⟨hnum, hmv⟩ := rvList_nums hrl
-    rw [hR] at hnum hmv
-    have hnum' : ∀ x : Pointer, .addr (.val x) ∈ args → ∃ a, NatObj cntRep m₀ x.address.toNat a := fun x hx => by
-      obtain ⟨p, a, e, h⟩ := hnum _ hx
-      cases e; exact ⟨a, h⟩
+    obtain ⟨ns, rfl⟩ := primRes_shape hf hres
+    obtain ⟨hnum', hmv⟩ := rvList_nums hrl
+    rw [hR] at hnum' hmv
     have hG : ∀ x : Nat, (x % 2 = 1 ∨ x ∈ Tk ++ G.flatMap CEnt.ws) → x % 2 = 1 ∨ x ∈ G.map CEnt.a :=
       fun x hx => hx.elim .inl (hcl x)
     have hrl' := hmv m fun p a hp h => hch.natObj hv (hG _ (href p hp)) h
     refine (hspec _ (hR ▸ hC.of_failOr fun s hs a m => knotRC_cntNames hrt n hs a m) fuel m _ _ w
       (hv.heapInv hinv) hrl' (fun x hx => by
         obtain ⟨a, ha⟩ := hnum' x hx
-        exact hch.numArg hcl hv hbd (href x hx) ha) (fun x y hx hy => by
+        exact (hch.numArg hcl hv hbd (href x hx) ha).imp fun h => h.elim) (fun x y hx hy => by
         by_cases hxy : x = y
         · exact .inr (.inr (.inl hxy))
         · obtain ⟨a, ha⟩ := hnum' x hx

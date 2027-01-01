@@ -210,10 +210,8 @@ def inlStep (st : Nat × List MBlock) (b : MBlock) : Nat × List MBlock :=
   ((splitDec b.term st.1 b.label b.args [] b.ops.toList).1,
     st.2 ++ (splitDec b.term st.1 b.label b.args [] b.ops.toList).2)
 
-theorem inlineDec_blocks_eq (f : MFunc) (hf : f.name ≠ "pg_dec") :
-    (inlineDec f).blocks = (f.blocks.foldl inlStep (0, [])).2 := by
-  simp only [inlineDec, hf, beq_iff_eq, ite_false]
-  rfl
+theorem inlineDec_blocks_eq (f : MFunc) (_hf : f.name ≠ "pg_dec") :
+    (inlineDec f).blocks = (f.blocks.foldl inlStep (0, [])).2 := rfl
 
 theorem foldl_inlStep_mono : ∀ (bs : List MBlock) (st : Nat × List MBlock),
     ∀ q ∈ st.2, q ∈ (bs.foldl inlStep st).2

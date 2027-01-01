@@ -336,34 +336,16 @@ end
 
 /-! ## The emitted `pg_inc` and `pg_dec` on a number object -/
 
-omit [NumMode] in
-/-- `pg_inc` on an object whose count is the largest one: the count wraps to 0. -/
-theorem incFnLit_wrap {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
-    (a : Pointer) (m : MemoryState) (f : Nat) (h : a.address.toNat % 2 = 0)
-    (h0 : a.address.toNat ≠ 0) {k : Nat} (hs : ScalarAt m a.address.toNat 4 (k + 1))
-    (hk : k + 2 = 2 ^ 32) :
-    ∃ m', runFuncCFG T call (f + 4) incFnLit #[.addr (.val a)] m =
-        .ok (m'.popFrame m.depth, #[.addr (.val a)]) ∧
-      ScalarAt m' a.address.toNat 4 0 ∧
-      SameOutside ({ m with depth := m.depth + 1 } : MemoryState) m' a.address.toNat 4 := by
-  obtain ⟨m', hst, hsc, hso⟩ := store_count (m := ({ m with depth := m.depth + 1 } : MemoryState))
-    hs h0 (c := 0) (by omega)
-  rw [ptrAt_toNat, show BitVec.ofNat 32 0 = BitVec.ofNat 32 (k + 2) by rw [hk]; rfl] at hst
-  refine ⟨m', ?_, hsc, hso⟩
-  have h' : a.address.toBitVec.toNat % 2 = 0 := by simpa using h
-  simp [runFuncCFG, incFnLit, runFrom, execOps, execOp, regs_set_apply, castSem, binopSem, Regs.int,
-    LLVM.IntPred.fromNat, blockOf, bindInto, bindArgs, LLVM.Int.and, LLVM.Int.icmp, LLVM.IntPred.eval,
-    lowbit_and, h', h, Id.run, load_depth_i32' hT h0 hs, ofNat32_succ_ne_zero (k := k) (by omega),
-    LLVM.Int.add, ofNat32_add_one, hst]
-
 variable {U G : List CEnt} {m : MemoryState}
 
-/-- **`pg_inc` on a number object** returns it; at most its count word changes. -/
+/-- **`pg_inc` on a number object** returns it, and at most its count word changes; or the run fails, since the count of
+    a number object is any number below `2^32` and the largest one has no successor. -/
 theorem NumOut.incRun {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    (hmx : MaxFails call)
     (fi : Nat) (hU : UDisj U) (hG : ∀ e ∈ G, e ∈ U) (hlt : ∀ e ∈ U, e.a + e.s < 2 ^ 64) {p : Nat}
     (hn : NumOut U G m p) :
-    ∃ m', runFuncCFG T call (fi + 4) incFnLit #[.addr (.val ⟨UInt64.ofNat p⟩)] m =
-      .ok (m', #[.addr (.val ⟨UInt64.ofNat p⟩)]) ∧ NFrame U G m m' := by
+    OkOrFail (runFuncCFG T call (fi + 4) incFnLit #[.addr (.val ⟨UInt64.ofNat p⟩)] m)
+      (fun r => r.2 = #[.addr (.val ⟨UInt64.ofNat p⟩)] ∧ NFrame U G m r.1) := by
   obtain ⟨-, e, he, rfl, -, -, hn⟩ := hn
   have hl := hlt e he
   have hs := hn.size
@@ -378,24 +360,20 @@ theorem NumOut.incRun {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .int
   have hc32 : c < 2 ^ 32 := by simpa using hc.1
   match c, hc, hz, hsc, hc32 with
   | 0, _, _, hsc, _ =>
-    exact ⟨callMem m, incFnLit_zero hT ⟨UInt64.ofNat e.a⟩ m (fi + 1) (by rw [hP]; exact hn.even)
-      (by rw [hP]; exact hn.ne0) (by rw [hP]; exact hsc), hd.trans (hp _) (fun _ h => h) hU hG hlt⟩
-  | k + 1, _, hz, hsc, hc32 =>
+    exact .inr ⟨_, incFnLit_zero hT ⟨UInt64.ofNat e.a⟩ m fi (by rw [hP]; exact hn.even)
+      (by rw [hP]; exact hn.ne0) (by rw [hP]; exact hsc), rfl, hd.trans (hp _) (fun _ h => h) hU hG hlt⟩
+  | k + 1, _, hz, hsc, _ =>
     have hz' : ¬ NumMode.z := fun h => absurd (hz h) (by omega)
     have hcount : ∀ (m' : MemoryState) (c' : Nat), ScalarAt m' e.a 4 c' →
         SameOutside ({ m with depth := m.depth + 1 } : MemoryState) m' e.a 4 →
         NFrame U G m (m'.popFrame m.depth) := fun m' c' h1 h2 =>
       (hd.trans (NFrame.ofCount hz' hU hlt he ((hd.numTag hU hG hlt he).mpr hn.tag) h2
         (BytesVal.of_scalarAt h1)) (fun _ h => h) hU hG hlt).trans (hp _) (fun _ h => h) hU hG hlt
-    by_cases hk : k + 2 < 2 ^ 32
-    · obtain ⟨m', hrun, h1, h2⟩ := incFnLit_count (call := call) hT ⟨UInt64.ofNat e.a⟩ m fi
-        (by rw [hP]; exact hn.even) (by rw [hP]; exact hn.ne0) (by rw [hP]; exact hsc) hk
-      rw [hP] at h1 h2
-      exact ⟨_, hrun, hcount m' _ h1 h2⟩
-    · obtain ⟨m', hrun, h1, h2⟩ := incFnLit_wrap (call := call) hT ⟨UInt64.ofNat e.a⟩ m fi
-        (by rw [hP]; exact hn.even) (by rw [hP]; exact hn.ne0) (by rw [hP]; exact hsc) (by omega)
-      rw [hP] at h1 h2
-      exact ⟨_, hrun, hcount m' _ h1 h2⟩
+    refine (incFnLit_count_chk (T := T) hT hmx ⟨UInt64.ofNat e.a⟩ m fi (by rw [hP]; exact hn.even)
+      (by rw [hP]; exact hn.ne0) (by rw [hP]; exact hsc)).mono ?_
+    rintro _ ⟨-, m', rfl, h1, h2⟩
+    rw [hP] at h1 h2
+    exact ⟨rfl, hcount m' _ h1 h2⟩
 
 /-- **`pg_dec` on a number object**, from the loop head: `x0` is returned, nothing is freed, at most
     the count word of the object changes. -/

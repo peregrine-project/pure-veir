@@ -17,11 +17,11 @@ is exhausted.
 * **With closures and built-in operations.** The same holds for programs that apply closures to several arguments at once and that call
   built-in operations of the run-time system. The theorem assumes a specification of these operations
   ([`pure_veir_correctNSR`](PureVeir/Proof/MainApplyN.lean)).
-* **With reference counting and reuse of memory.** If the program returns the number `k`, computed checks on the program and the module
-  succeed, and the run handles fewer than `2^32` references, then VeIR's run of the module returns `k` and frees every object that it
-  allocated, or the model fails at every number of steps and every call depth
-  ([`rcFrontS_interp`](PureVeir/Proof/RcRlink/FrontS.lean)). The compiler inserts the instructions that count references, passes arguments
-  that are only read without counting them, and uses the memory of a dead constructor for the next one.
+* **With reference counting and reuse of memory.** If the program returns the number `k`, and computed checks on the program and the module
+  succeed, then VeIR's run of the module returns `k` and frees every object that it allocated, or the model fails at every number of steps
+  and every call depth ([`rcFrontS_interp`](PureVeir/Proof/RcRlink/FrontS.lean)). The model also fails where an object gets its `2^32`-th
+  reference. The compiler inserts the instructions that count references, passes arguments that are only read without counting them, and
+  uses the memory of a dead constructor for the next one.
 
 ## Parts
 

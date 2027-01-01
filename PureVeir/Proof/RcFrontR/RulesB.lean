@@ -23,9 +23,9 @@ attribute [local instance] rankAny
 /-- The lemmas about `Held` carry an argument that they do not use. -/
 local instance liveRulesB : PureVeir.Proof.RcMain.Live.LiveB := ⟨False, 0⟩
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [NumM] [LiveB] [BorB]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [NumM] [LiveB] [BorB] [CntBound]
 
-theorem sim_boxLet_cntJ {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
+theorem sim_boxLet_cntJ {R : RtCtx} [KindsK R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
     {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B : Nat} {d : LetDecl .impure}
     {k : Code .impure} {v : IVal} {kb : Nat} (hkb : kb < 2 ^ 63)
     (hne : ∀ i a h, d.value ≠ .ctor i a h) (hnf : ∀ f a h, d.value ≠ .fap f a h)
@@ -79,7 +79,7 @@ theorem sim_boxLet_cntJ {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt
         · exact hcl q (List.mem_append_right _ hq)
       · have : total G (boxWord kb :: (L ++ Tx)) = total G (L ++ Tx) + 1 := by
           simp only [total, List.length_cons]; omega
-        change total G (boxWord kb :: (L ++ Tx)) + (B - 1) < 2 ^ 32
+        change total G (boxWord kb :: (L ++ Tx)) + (B - 1) < CntBound.W
         rw [this]; omega
       · intro q hq
         rcases hBw q hq with h1 | h1
@@ -92,7 +92,7 @@ theorem sim_boxLet_cntJ {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt
     move to the callee; each other argument is an owned variable that the caller keeps, or a
     borrowed variable. The continuation's triple is needed only for the results of the call; for the
     other values the continuation's structure (`h0`). -/
-theorem sim_callB_cntJR {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
+theorem sim_callB_cntJR {R : RtCtx} [KindsK R] [CntR R] {Pg : IProg} {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
     {ρ : IEnv}
     {O V V' : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B Bk : Nat} {Bf : List IVal → Nat} {d : LetDecl .impure}
     {k : Code .impure}
@@ -147,7 +147,7 @@ theorem sim_callB_cntJR {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M : Memor
         VS R M O V' W env ρ regs₀ K G' m₀' ∧
         CountViewD (U'.map CEnt.a) D' m₀' m ∧ HeapInv m₀' ∧ RObj R m₀' w p ∧
         CHeap K U' m G' (p :: (L' ++ Tx)) ∧ CClosed G' (p :: (L' ++ Tx)) ∧
-        total G' (p :: (L' ++ Tx)) + Bk < 2 ^ 32
+        total G' (p :: (L' ++ Tx)) + Bk < CntBound.W
     refine CTripleJ.bind (Q' := fun bs r n regs m => Mid r n regs m) (fun bs => ?_) fun r => ?_
     · rw [hval]
       simp only [genLet]
@@ -253,21 +253,21 @@ theorem sim_callB_cntJR {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M : Memor
     variables of the body at the addresses `L`, the counting invariant for `La ++ L ++ Tx`, the
     relation of the definition's variables on the view (whose start view `M` has its global
     objects in place), and the budget `Bj vs + Bk`. -/
-def JpEntry (R : RtCtx) (M : MemoryState) (Tx : List Nat) (s : JpC) (regs : Regs)
+def JpEntry (R : RtCtx) (M : MemoryState) (Tx : List Nat) (s : JpR) (regs : Regs)
     (m : MemoryState) (vs : List IVal) (rvs : List RuntimeValue) (Bk : Nat) : Prop :=
   s.Pre vs ∧ s.xs.length = vs.length ∧ ∃ U La L,
     rvs = La.map (fun a => RuntimeValue.addr (.val ⟨UInt64.ofNat a⟩)) ∧ (∀ a ∈ La, a < 2 ^ 64) ∧
     ListRel (VarAddr s.envD regs) s.own L ∧
     CMem U (fun K G m₀ => VarState R s.own m₀ s.envD s.ρ' regs ∧
         (∀ i (h1 : i < vs.length) (h2 : i < rvs.length), Rv R m₀ .obj vs[i] rvs[i]) ∧ Keep BorB.G0 BorB.T0 M G m₀ ∧
-        GlobalsOK M ∧ K.Perm BorB.K0)
+        GlobalsOK M ∧ TokRel s.envD regs s.ownW K)
       (La ++ L ++ Tx) [] (s.Bj vs + Bk) m
 
 /-- **The block of a join point behaves as its body**: entered from a state with `JpEntry`, it
     returns (if it returns) an address related to the λpure result of the body, holding one
     reference, with the counting invariant for the callers' references and the budget `Bk`. -/
 def JpBlockOK (R : RtCtx) (Pg : IProg) (M : MemoryState) (Tx : List Nat) (T : MTy → TypeAttr)
-    (call : CallOracle) (bs : List MBlock) (s : JpC) : Prop :=
+    (call : CallOracle) (bs : List MBlock) (s : JpR) : Prop :=
   ∃ b, blockOf bs s.l = some b ∧ b.args.length = s.xs.length ∧
     ∀ regs m vs rvs Bk, JpEntry R M Tx s regs m vs rvs Bk → ∀ regs'',
       bindInto regs b.args rvs = some regs'' → ∀ f,
@@ -277,7 +277,7 @@ def JpBlockOK (R : RtCtx) (Pg : IProg) (M : MemoryState) (Tx : List Nat) (T : MT
 
 /-- Every join point of `Js` behaves as its body in `bs`. -/
 def JpsOK (R : RtCtx) (Pg : IProg) (M : MemoryState) (Tx : List Nat) (T : MTy → TypeAttr)
-    (call : CallOracle) (Js : List JpC) (bs : List MBlock) : Prop :=
+    (call : CallOracle) (Js : List JpR) (bs : List MBlock) : Prop :=
   ∀ s ∈ Js, JpBlockOK R Pg M Tx T call bs s
 
 /-- **The `jmp` rule under the counted heap**: `jmp j xs` to a join point `s` of the frame, with
@@ -285,8 +285,8 @@ def JpsOK (R : RtCtx) (Pg : IProg) (M : MemoryState) (Tx : List Nat) (T : MTy �
     the body: the arguments' references move to the block's parameters; the definition's variables
     stay related (the definition's environment and λpure environment are contained in those of the
     jump); the budget of the body is `Bj vs`. -/
-theorem sim_jmp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
-    {ρ : IEnv} {V : List FVarId} {Tx : List Nat} {B Bk : Nat} {Js : List JpC} {s : JpC}
+theorem sim_jmp_cntJ {R : RtCtx} [KindsK R] {Pg : IProg} {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
+    {ρ : IEnv} {V : List FVarId} {Tx : List Nat} {B Bk : Nat} {Js : List JpR} {s : JpR}
     {j : FVarId} {args : Array (Arg .impure)} {xs : List FVarId} {vs : List IVal} {ps : List RTy}
     (hs : s ∈ Js) (hjp : env.jps[j]? = some (s.l, ps)) (hps : ∀ t ∈ ps, t = .obj)
     (hlen : xs.length = ps.length) (hargs : args.toList = xs.map Arg.fvar)
@@ -297,10 +297,11 @@ theorem sim_jmp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U :
     (henv : ∀ (z : FVarId) (q : String) (t : RTy), s.envD.vars[z]? = some (q, t) →
       env.vars[z]? = some (q, t))
     (hown : ∀ z ∈ s.own, ∃ q, s.envD.vars[z]? = some (q, .obj))
+    (hownW : ∀ w ∈ s.ownW, ∃ q, s.envD.vars[w.1]? = some (q, .obj))
     (hρ' : ∀ x v, s.ρ'.find? x = some v → IVal.FirstClass v →
       ρ.find? x = some v ∧ ∃ e, s.envD.vars[x]? = some e) :
     CTripleJ ctx T call (JpsOK R Pg M Tx T call Js) (genCode env (.jmp j args))
-      (CntPre R M U env ρ (xs ++ s.own) V [] Tx (B + Bk))
+      (CntPre R M U env ρ (xs ++ s.own) V s.ownW Tx (B + Bk))
       (fun rv m => ∃ w, (∃ kf, evalCode Pg kf ρ (.jmp j args) = .ok w) ∧ CntPostE R BorB.K0 BorB.G0 BorB.T0 M Tx Bk w rv m) := by
   have hsz : ps.length = args.size := by
     rw [← hlen, ← Array.length_toList, hargs, List.length_map]
@@ -308,14 +309,14 @@ theorem sim_jmp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U :
   simp only [hjp, hsz, bne_self_eq_false, Bool.false_eq_true, ite_false, pure_bind]
   rw [hargs]
   refine CTripleJ.of_forall (ι := Nat × Regs × MemoryState)
-    (Pi := fun i bs n r m => n = i.1 ∧ r = i.2.1 ∧ m = i.2.2 ∧ CntPre R M U env ρ (xs ++ s.own) V [] Tx (B + Bk) bs n r m)
+    (Pi := fun i bs n r m => n = i.1 ∧ r = i.2.1 ∧ m = i.2.2 ∧ CntPre R M U env ρ (xs ++ s.own) V s.ownW Tx (B + Bk) bs n r m)
     (Q := fun _ rv m => ∃ w, (∃ kf, evalCode Pg kf ρ (.jmp j args) = .ok w) ∧ CntPostE R BorB.K0 BorB.G0 BorB.T0 M Tx Bk w rv m)
     (fun i => ?_) (fun bs n r m h => ⟨(n, r, m), ⟨rfl, rfl, rfl, h⟩, fun _ _ h => h⟩)
   obtain ⟨n₀, regs₀, m₁⟩ := i
   refine CTripleJ.bind (Q' := fun bs names n r m => (n = n₀ ∧ r = regs₀ ∧ m = m₁ ∧ ∃ qs : List String,
       names = qs.map (·, MTy.ptr) ∧ ListRel (fun x q => env.vars[x]? = some (q, .obj)) xs qs) ∧
-      CntPre R M U env ρ (xs ++ s.own) V [] Tx (B + Bk) bs n₀ regs₀ m₁) (fun bs => ?_) (fun names => ?_)
-  · refine Triple.conseq (Triple.frame (CntPre R M U env ρ (xs ++ s.own) V [] Tx (B + Bk) bs n₀ regs₀ m₁)
+      CntPre R M U env ρ (xs ++ s.own) V s.ownW Tx (B + Bk) bs n₀ regs₀ m₁) (fun bs => ?_) (fun names => ?_)
+  · refine Triple.conseq (Triple.frame (CntPre R M U env ρ (xs ++ s.own) V s.ownW Tx (B + Bk) bs n₀ regs₀ m₁)
       (argsObj_spec (n₀ := n₀) (regs₀ := regs₀) (m₁ := m₁) xs ps hlen hps hxo)) ?_ (fun _ _ _ _ h => h)
     rintro n r m ⟨rfl, rfl, rfl, h⟩
     exact ⟨⟨rfl, rfl, rfl⟩, h⟩
@@ -342,7 +343,11 @@ theorem sim_jmp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U :
       intro K G m₀ hv
       refine ⟨⟨?_, fun y hy a ⟨q, h1, h2, h3⟩ => hv.1.held y hy a ⟨q, henv y q .obj h1, h2, h3⟩⟩,
         listRel_rvA hv.1 (fun x hx => .inl (List.mem_append_left _ (List.mem_append_left _ hx))) hxv hLa,
-        hv.2.1, hv.2.2.1, hv.2.2.2.nil⟩
+        hv.2.1, hv.2.2.1, hv.2.2.2.imp fun w hw a ⟨q, h1, h2, h3⟩ => by
+          obtain ⟨q', hq'⟩ := hownW w hw
+          have := henv w.1 q' .obj hq'
+          rw [h1] at this; cases this
+          exact ⟨q, hq', h2, h3⟩⟩
       intro x v hacc hx hfc
       have hacc' : Acc ((xs ++ s.own) ++ V) env x := by
         rcases hacc with h | h | ⟨q, t, h, ht⟩
@@ -362,7 +367,7 @@ theorem sim_jmp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U :
 
 /-- The counted invariant is unchanged by binding a join point (not a first-class value) and by
     the generator's join-point table. -/
-theorem CntInv.jp {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env env' : Compiler.Env} {ρ : IEnv}
+theorem CntInv.jp {R : RtCtx} [KindsK R] {M : MemoryState} {U : List CEnt} {env env' : Compiler.Env} {ρ : IEnv}
     {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B : Nat} {regs : Regs} {m : MemoryState} {j : FVarId}
     {ρ' : IEnv} {xs : List FVarId} {b : Code .impure} (hv : env'.vars = env.vars)
     (h : CntInv R M U env ρ O V W Tx B regs m) :
@@ -381,7 +386,7 @@ theorem CntInv.jp {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env
 
 /-- **A scalar literal under the counted heap**: `let y : uw := (k : UIntw)`; `y` is not a
     reference (neither owned nor borrowed), the memory and the counts are unchanged. -/
-theorem sim_slit_cntJ {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
+theorem sim_slit_cntJ {R : RtCtx} [KindsK R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
     {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B : Nat} {d : LetDecl .impure}
     {k : Code .impure} {l : LitValue} {n w : Nat}
     (hval : d.value = .lit l) (hl : litUInt l = some (n, w)) (hty : rtyOf d.type = .ok (.u w))
@@ -433,7 +438,7 @@ theorem sim_slit_cntJ {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} 
 
 /-- **`cases` on a scalar under the counted heap**: the switch reads the discriminant's register;
     the selected alternative continues under the invariant. -/
-theorem sim_scases_cntJ {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
+theorem sim_scases_cntJ {R : RtCtx} [KindsK R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
     {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B : Nat} {cs : Cases .impure} {q : String}
     {w kv : Nat} {code₀ : Code .impure}
     (hq : env.vars[cs.discr]? = some (q, .u w)) (hx : ρ.find? cs.discr = some (.num kv))

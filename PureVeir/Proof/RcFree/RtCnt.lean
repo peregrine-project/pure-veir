@@ -22,7 +22,7 @@ nothing new. Without the wrapper the contract is false for `fullRuntime`: its nu
 namespace PureVeir.Proof.RcMain.Free
 
 open PureVeir.Proof.RcBig (Grow enterF NumNew)
-open PureVeir.Proof.RcBig.MpnG (RetNumA RetNum GoodRt GoodFn2 fullRuntime_good)
+open PureVeir.Proof.RcBig.MpnG (RetNumA RetNum GoodRt GoodFn2 GoodFnN fullRuntime_good)
 open PureVeir.Proof.Mpn (argPtr limbRep guardOracle okOrFail_guard)
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure PureVeir.Proof
 
@@ -62,7 +62,7 @@ theorem cntRt_post (hA : ArgsOK inc m ps) {m1 m2 : MemoryState} (h1 : SetAt ps m
   exact ⟨k, h5, hb p hp k h5⟩
 
 /-- **An entry point with a number result.** `hns`: the mode does not ask that the digits start their object. -/
-theorem cntRt_num (hns : ¬ StartM.start) (hps : ptrArgs args = ps) (hinv : HeapInv m) (hA : ArgsOK True m ps) {A : Nat → Prop}
+theorem cntRt_num (hns : ¬ StartM.start) (hps : ptrArgs args = ps) (hinv : HeapInv m) (hA : ArgsOK inc m ps) {A : Nat → Prop}
     (hAp : ∀ p, A p → p % 2 = 0 → p ∈ ps) {n : Nat}
     (hrun : ∀ m1, HeapInv m1 → (∀ p ∈ ps, ∀ v, cntRep.At m p v → limbRep.At m1 p v) →
       OkOrFail (E s args m1) (RetNumA A m1 n)) :
@@ -96,12 +96,16 @@ theorem cntRt_num (hns : ¬ StartM.start) (hps : ptrArgs args = ps) (hinv : Heap
   have h63 : 2 ^ 63 ≤ n := hn'.1
   by_cases hap : a ∈ ps
   · -- an argument
-    obtain ⟨e, c, rfl, hc, hbd⟩ := hA.num a hap
+    obtain ⟨e, c, rfl, hc, -⟩ := hA.num a hap
     have hse := hc.size
     have hc3 := hc.grow hg3
-    have hc4 := hbd trivial
-    obtain ⟨m4, e4, s4, b4⟩ := setCnt_ok hc3.obj (by omega) hc.ne0 hc3.count hc4
     have hrd : rd m e.a 4 + 1 = c + 1 + 1 := by rw [rd_of_bytesVal hc.count]
+    by_cases hc4 : c + 1 + 1 < 2 ^ 32
+    case neg =>
+      refine .inl ⟨none, ?_⟩
+      simp only [cntRt, hps, e1, Interp.bind_ok, he, e3, argPtr, hPa, ite_eq_right hodd, ite_eq_left hap,
+        hrd, ite_eq_right hc4]
+    obtain ⟨m4, e4, s4, b4⟩ := setCnt_ok hc3.obj (by omega) hc.ne0 hc3.count hc4
     have hq := quiet_killNew (m := m) hg3
     have hob : (killNew m.objects.size [] m4).objects = (killNew m.objects.size [] m3).objects := by
       simp only [killNew, s4.objects]
@@ -111,8 +115,8 @@ theorem cntRt_num (hns : ¬ StartM.start) (hps : ptrArgs args = ps) (hinv : Heap
       .inr (.inl ⟨ptrAt e.a, rfl, by show (ptrAt e.a).address.toNat ∈ ps; rw [hPa]; exact hap, by rw [hPa]; exact hc.even, _, hq,
         by rw [hPa]; exact ⟨hob, s4.globals, fun b hb h => s4.bytes b hb fun p hp => by
           rw [List.mem_singleton.mp hp]; exact h⟩, fun n' k hk hnk => ?_⟩)⟩, ptrAt e.a, rfl, ?_⟩
-    · simp only [cntRt, hps, e1, Interp.bind_ok, he, e3, argPtr, hPa, if_neg hodd, if_pos hap]
-      rw [hrd, e4]; rfl
+    · simp only [cntRt, hps, e1, Interp.bind_ok, he, e3, argPtr, hPa, if_neg hodd, if_pos hap, hrd, if_pos hc4]
+      rw [e4]; rfl
     · rw [hPa] at hk ⊢
       have : k = c + 1 := (rd_of_bytesVal hk).symm.trans (rd_of_bytesVal hc.count)
       subst this; exact ⟨_, b4, by have h : c + 1 = n' := hnk; show c + 2 = n' + 1; omega⟩
@@ -286,57 +290,64 @@ theorem cntRt_int (hps : ptrArgs args = ps) (hinv : HeapInv m) (hA : ArgsOK inc 
 
 end
 
-/-! ## Two numbers as arguments -/
+/-! ## Numbers as arguments, for every arity -/
 
 section
 variable {m : MemoryState} {p q : Pointer} {a b : Nat}
+
+theorem NumSep.refl : NumSep m p p := .inr (.inr (.inl rfl))
+
+theorem NumSep.symm (h : NumSep m p q) : NumSep m q p := by
+  rcases h with h | h | h | ⟨e, e', n, n', h1, h2, h3, h4, h5⟩
+  · exact .inr (.inl h)
+  · exact .inl h
+  · exact .inr (.inr (.inl h.symm))
+  · exact .inr (.inr (.inr ⟨e', e, n', n, h2, h1, h4, h3, fun i hi hi' => h5.1 i hi' hi, h5.2.symm⟩))
+
+/-- The number objects among the arguments of a linked primitive. -/
+theorem mem_ptrArgs_link {xs : List (Pointer × Nat)} {y : Nat} :
+    y ∈ ptrArgs (linkArgs xs).toArray ↔ y % 2 = 0 ∧ ∃ x ∈ xs, y = x.1.address.toNat := by
+  simp only [ptrArgs, linkArgs, List.mem_filterMap, List.mem_map]
+  constructor
+  · rintro ⟨v, ⟨x, hx, rfl⟩, h⟩
+    simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
+    obtain ⟨h1, rfl⟩ := h
+    exact ⟨h1, x, hx, rfl⟩
+  · rintro ⟨h1, x, hx, rfl⟩
+    exact ⟨_, ⟨x, hx, rfl⟩, by simp only [ite_eq_left h1]⟩
+
+/-- **The numbers among the arguments**, for every arity: each is a counted number object, and two of them are equal or
+    have different heap objects. -/
+theorem argsOK_link {inc : Prop} {xs : List (Pointer × Nat)} (hx : ∀ x ∈ xs, NatObj cntRep m x.1.address.toNat x.2)
+    (hn : ∀ x ∈ xs, NumArg inc m x.1) (hs : ∀ x ∈ xs, ∀ y ∈ xs, NumSep m x.1 y.1) :
+    ArgsOK inc m (ptrArgs (linkArgs xs).toArray) := by
+  refine ⟨fun y hy => ?_, fun y hy z hz => ?_, fun y hy => ?_⟩
+  · obtain ⟨h0, x, hx', rfl⟩ := mem_ptrArgs_link.mp hy
+    obtain ⟨e, n, c, h1, h2, h3, h4, h5⟩ := (hn x hx').resolve_left (by omega)
+    obtain rfl : c = n := h3
+    obtain ⟨k, rfl⟩ : ∃ k, c = k + 1 := ⟨c - 1, by omega⟩
+    exact ⟨e, k, h1, h2, h5⟩
+  · obtain ⟨h0, x, hx', rfl⟩ := mem_ptrArgs_link.mp hy
+    obtain ⟨h0', x', hx'', rfl⟩ := mem_ptrArgs_link.mp hz
+    rcases hs x hx' x' hx'' with h | h | h | h
+    · omega
+    · omega
+    · exact .inl (by rw [h])
+    · exact .inr h
+  · obtain ⟨h0, x, hx', rfl⟩ := mem_ptrArgs_link.mp hy
+    rcases hx x hx' with ⟨-, h⟩ | ⟨-, h⟩
+    · rw [h] at h0; unfold boxWord at h0; omega
+    · exact ⟨x.2, h⟩
 
 /-- The numbers among two arguments. -/
 theorem argsOK_two {inc : Prop} (ha : NatObj cntRep m p.address.toNat a) (hb : NatObj cntRep m q.address.toNat b)
     (hp : NumArg inc m p) (hq : NumArg inc m q) (hs : NumSep m p q) :
     ArgsOK inc m (ptrArgs #[.addr (.val p), .addr (.val q)]) := by
-  have hmem : ∀ x ∈ ptrArgs #[.addr (.val p), .addr (.val q)], x % 2 = 0 ∧
-      (x = p.address.toNat ∨ x = q.address.toNat) := by
-    intro x hx
-    simp only [ptrArgs, List.mem_filterMap, List.mem_cons, List.not_mem_nil, or_false] at hx
-    obtain ⟨v, rfl | rfl, h⟩ := hx <;> simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h <;>
-      obtain ⟨h1, rfl⟩ := h
-    · exact ⟨h1, .inl rfl⟩
-    · exact ⟨h1, .inr rfl⟩
-  have key : ∀ {a : Nat}, (∃ (e : CEnt) (n c : Nat), e.a = a ∧ CNum m e c ∧ CntOK n c ∧ 1 ≤ n ∧
-      (inc → n + 1 < 2 ^ 32)) → ∃ (e : CEnt) (n : Nat), e.a = a ∧ CNum m e (n + 1) ∧ (inc → n + 2 < 2 ^ 32) := by
-    rintro a ⟨e, n, c, h1, h2, h3, h4, h5⟩
-    obtain rfl : c = n := h3
-    obtain ⟨k, rfl⟩ : ∃ k, c = k + 1 := ⟨c - 1, by omega⟩
-    exact ⟨e, k, h1, h2, h5⟩
-  refine ⟨fun x hx => ?_, fun x hx y hy => ?_, fun x hx => ?_⟩
-  · obtain ⟨h0, rfl | rfl⟩ := hmem x hx
-    · exact key (hp.resolve_left (by omega))
-    · exact key (hq.resolve_left (by omega))
-  · obtain ⟨h0, h1⟩ := hmem x hx
-    obtain ⟨h0', h2⟩ := hmem y hy
-    have key : p.address.toNat % 2 = 0 → q.address.toNat % 2 = 0 → p.address.toNat = q.address.toNat ∨
-        ∃ (e e' : CEnt) (n n' : Nat), e.a = p.address.toNat ∧ e'.a = q.address.toNat ∧ CNum m e n ∧
-          CNum m e' n' ∧ Sep e e' := fun h3 h4 => by
-      rcases hs with h | h | h | h
-      · omega
-      · omega
-      · exact .inl (by rw [h])
-      · exact .inr h
-    rcases h1 with rfl | rfl <;> rcases h2 with rfl | rfl
-    · exact .inl rfl
-    · exact key h0 h0'
-    · rcases key h0' h0 with h | ⟨e, e', n, n', h1, h2, h3, h4, h5⟩
-      · exact .inl h.symm
-      · exact .inr ⟨e', e, n', n, h2, h1, h4, h3, fun i hi hi' => h5.1 i hi' hi, h5.2.symm⟩
-    · exact .inl rfl
-  · obtain ⟨h0, rfl | rfl⟩ := hmem x hx
-    · rcases ha with ⟨-, h⟩ | ⟨-, h⟩
-      · rw [h] at h0; unfold boxWord at h0; omega
-      · exact ⟨a, h⟩
-    · rcases hb with ⟨-, h⟩ | ⟨-, h⟩
-      · rw [h] at h0; unfold boxWord at h0; omega
-      · exact ⟨b, h⟩
+  refine argsOK_link (xs := [(p, a), (q, b)]) ?_ ?_ ?_
+  · simp only [List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]; exact ⟨ha, hb⟩
+  · simp only [List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]; exact ⟨hp, hq⟩
+  · simp only [List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+    exact ⟨⟨.refl, hs⟩, hs.symm, .refl⟩
 
 theorem mem_ptrArgs_two {x : Nat} (hx : x % 2 = 0) (h : x = p.address.toNat ∨ x = q.address.toNat) :
     x ∈ ptrArgs #[.addr (.val p), .addr (.val q)] := by
@@ -344,16 +355,6 @@ theorem mem_ptrArgs_two {x : Nat} (hx : x % 2 = 0) (h : x = p.address.toNat ∨ 
   rcases h with rfl | rfl
   · exact ⟨_, .inl rfl, by simp only [if_pos hx]⟩
   · exact ⟨_, .inr rfl, by simp only [if_pos hx]⟩
-
-/-- One argument. -/
-theorem argsOK_one {inc : Prop} (ha : NatObj cntRep m p.address.toNat a) (hp : NumArg inc m p) :
-    ArgsOK inc m (ptrArgs #[.addr (.val p)]) := by
-  have h := argsOK_two ha ha hp hp (.inr (.inr (.inl rfl)))
-  have hs : ∀ x ∈ ptrArgs #[.addr (.val p)], x ∈ ptrArgs #[.addr (.val p), .addr (.val p)] := by
-    intro x hx
-    simp only [ptrArgs, List.mem_filterMap, List.mem_cons, List.not_mem_nil, or_false, or_self] at hx ⊢
-    exact hx
-  exact ⟨fun x hx => h.1 x (hs x hx), fun x hx y hy => h.2 x (hs x hx) y (hs y hy), fun x hx => h.3 x (hs x hx)⟩
 
 /-- The numbers of the arguments for the wrapped oracle. -/
 theorem natObj_zero {ps : List Nat} {m1 : MemoryState} {x v : Nat}
@@ -389,25 +390,18 @@ theorem ccmp2_cntRt {E : CallOracle} {s : ByteArray} {rel : Nat → Nat → Bool
   exact h m1 p q a b hinv1 hn (natObj_zero hz (fun h => mem_ptrArgs_two h (.inl rfl)) ha)
     (natObj_zero hz (fun h => mem_ptrArgs_two h (.inr rfl)) hb) hP
 
-/-- An entry point of one number whose result is a box. -/
-theorem cfn1_cntRt (hns : ¬ StartM.start) {E : CallOracle} {s : ByteArray} {op : Nat → Nat}
-    (h : Mpn.NatBox1N limbRep (E s) op) : CFn1 cntRep (cntRt (guardOracle E) s) op := by
-  intro m p a hinv ha hp
-  have hmem : p.address.toNat % 2 = 0 → p.address.toNat ∈ ptrArgs #[.addr (.val p)] := fun h0 => by
-    simp only [ptrArgs, List.mem_filterMap, List.mem_cons, List.not_mem_nil, or_false]
-    exact ⟨_, rfl, by simp only [if_pos h0]⟩
-  refine (cntRt_num hns (A := fun _ => False) rfl hinv (argsOK_one ha hp) (fun _ h => h.elim) (n := op a)
-    fun m1 hinv1 hz => ?_).mono fun r ⟨h1, h2⟩ => ⟨h1.mono fun x hx => ?_, h2⟩
-  · refine okOrFail_guard.mpr fun hn => (h m1 p a hinv1 hn (natObj_zero hz hmem ha)).mono ?_
-    rintro ⟨m', rs⟩ ⟨h1, h2, h3⟩
-    simp only at h1 h3
-    subst h1 h3
-    exact ⟨PureVeir.Proof.RcBig.MpnG.RtAlloc.refl hinv1, _, boxWord_lt h2, rfl, .inl ⟨h2, rfl⟩,
-      .inl (by unfold boxWord; omega)⟩
-  · simp only [ptrArgs, List.mem_filterMap, List.mem_cons, List.not_mem_nil, or_false] at hx
-    obtain ⟨v, rfl, h⟩ := hx
-    simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
-    rw [← ptrAt_toNat x, ← h.2, ptrAt_toNat]
+/-- **An entry point of numbers, for every arity**, through the wrapper. -/
+theorem cfnN_cntRt (hns : ¬ StartM.start) {E : CallOracle} {s : ByteArray} {ar : Nat} {op : List Nat → Nat}
+    (h : GoodFnN (E s) ar op) : CFnN cntRep (cntRt (guardOracle E) s) ar op := by
+  intro m xs hinv hl hx hn hs
+  refine (cntRt_num hns (A := fun p => ∃ x ∈ xs, p = x.1.address.toNat) rfl hinv (argsOK_link hx hn hs)
+    (fun y hy h2 => mem_ptrArgs_link.mpr ⟨h2, hy⟩) (n := op (xs.map (·.2)))
+    fun m1 hinv1 hz => ?_).mono fun r ⟨h1, h2⟩ => ⟨h1.mono fun p hp => ?_, h2⟩
+  · exact okOrFail_guard.mpr fun hn => h m1 xs hinv1 hn hl fun x hx' =>
+      natObj_zero hz (fun h0 => mem_ptrArgs_link.mpr ⟨h0, x, hx', rfl⟩) (hx x hx')
+  · obtain ⟨-, x, hx', he⟩ := mem_ptrArgs_link.mp hp
+    rw [show p = x.1 by rw [← ptrAt_toNat p, he, ptrAt_toNat]]
+    exact List.mem_map_of_mem hx'
 
 /-- **The contract of counted numbers from an oracle whose numbers have count 0**, in the mode that does not ask
     that the digits of a number start their heap object: a wrapped oracle may leave them inside a work array. -/
@@ -415,14 +409,14 @@ theorem rtCnt_cntRt (hns : ¬ StartM.start) {E : CallOracle} (h : GoodRt E) :
     RtCnt cntRep (cntRt (guardOracle E)) := by
   refine ⟨cfn2_cntRt hns h.add, cfn2_cntRt hns h.sub, cfn2_cntRt hns (h.mul.good _), ?_, ?_, ccmp2_cntRt h.eq,
     ccmp2_cntRt h.lt, ccmp2_cntRt h.le, fun m x hinv hx => ?_, fun m x y hinv => ?_,
-    cfn2_cntRt hns (h.pow.good _), cfn2_cntRt hns (h.shiftl.good _), cfn2_cntRt hns (h.shiftr.good _),
-    fun o => cfn2_cntRt hns (h.bit o), cfn2_cntRt hns h.gcd, cfn1_cntRt hns h.log2⟩
+    cfn2_cntRt hns (h.shiftr.good _),
+    fun o => cfn2_cntRt hns (h.bit o), fun e he => cfnN_cntRt hns (h.calls e he)⟩
   · exact fun m p q a b h1 h2 h3 h4 h5 h6 _ => cfn2_cntRt hns h.div m p q a b h1 h2 h3 h4 h5 h6 trivial
   · exact fun m p q a b h1 h2 h3 h4 h5 h6 _ => cfn2_cntRt hns h.mod m p q a b h1 h2 h3 h4 h5 h6 trivial
-  · exact (cntRt_num hns (A := fun _ => False) (ps := []) rfl hinv ArgsOK.nil (fun _ h => h.elim)
+  · exact (cntRt_num hns (A := fun _ => False) (ps := []) rfl hinv (ArgsOK.nil (inc := True)) (fun _ h => h.elim)
       fun m1 hinv1 _ => okOrFail_guard.mpr fun hn => h.word m1 x hinv1 hn hx).mono
       fun r ⟨h1, h2⟩ => ⟨h1.mono fun _ h => (by cases h), h2⟩
-  · exact (cntRt_num hns (A := fun _ => False) (ps := []) rfl hinv ArgsOK.nil (fun _ h => h.elim)
+  · exact (cntRt_num hns (A := fun _ => False) (ps := []) rfl hinv (ArgsOK.nil (inc := True)) (fun _ h => h.elim)
       fun m1 hinv1 _ => okOrFail_guard.mpr fun hn => h.ovf m1 x y hinv1 hn).mono
       fun r ⟨h1, h2⟩ => ⟨h1.mono fun _ h => (by cases h), h2⟩
 

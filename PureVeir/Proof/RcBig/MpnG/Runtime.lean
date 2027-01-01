@@ -166,6 +166,36 @@ theorem mulCalls_congr {c c' : CallOracle} (h : Mpn.MulCalls c)
   · rw [e _ (by simp [callNames])]; exact h.xor
   · rw [e _ (by simp [callNames])]; exact h.shift
 
+/-- An entry point of `ar` numbers, for every arity: its result is a box, an argument or a new object that represents
+    the number `op`, in a memory that only grew. -/
+def GoodFnN (f : Ext) (ar : Nat) (op : List Nat → Nat) : Prop :=
+  ∀ (m : MemoryState) (xs : List (Pointer × Nat)), HeapInv m → NLA m → xs.length = ar →
+    (∀ x ∈ xs, NatObj limbRep m x.1.address.toNat x.2) →
+    OkOrFail (f (linkArgs xs).toArray m) (RetNumA (fun p => ∃ x ∈ xs, p = x.1.address.toNat) m (op (xs.map (·.2))))
+
+theorem goodFnN_two {f : Ext} {op : List Nat → Nat} (h : GoodFn2 f (fun _ _ => True) fun a b => op [a, b]) :
+    GoodFnN f 2 op := by
+  intro m xs hm hn hl hx
+  match xs, hl with
+  | [(p, a), (q, b)], _ =>
+    have h1 := h m _ _ a b hm hn p.address.toNat_lt q.address.toNat_lt (hx (p, a) (by simp)) (hx (q, b) (by simp)) trivial
+    simp only [argPtr, ptrAt_self] at h1
+    exact h1.mono fun r h => h.weaken fun x hx => by simpa using hx
+
+/-- A function of one number whose result is a box. -/
+theorem goodFnN_box {f : Ext} {op : List Nat → Nat} (h : NatBox1N limbRep f fun a => op [a]) : GoodFnN f 1 op := by
+  intro m xs hm hn hl hx
+  match xs, hl with
+  | [(p, a)], _ =>
+    refine (h m p a hm hn (hx (p, a) (by simp))).mono ?_
+    rintro ⟨m', rs⟩ ⟨h1, h2, h3⟩
+    simp only at h1 h3
+    subst h1 h3
+    exact ⟨RtAlloc.refl hm, _, boxWord_lt h2, rfl, .inl ⟨h2, rfl⟩, .inl (by unfold boxWord; omega)⟩
+
+theorem goodFnN_fail {f : Ext} {ar : Nat} {op : List Nat → Nat} (h : ∀ a m, ∃ e, f a m = .fail e) :
+    GoodFnN f ar op := fun _ _ _ _ _ _ => .inl (h _ _)
+
 /-- What the counted knot needs of the entry points that the builtins of `natPrimsC` call. -/
 structure GoodRt (E : CallOracle) : Prop where
   add : GoodFn2 (E (sym "lean_nat_big_add")) Big2 (· + ·)
@@ -178,12 +208,19 @@ structure GoodRt (E : CallOracle) : Prop where
   le : NatCmp2N limbRep (E (sym "lean_nat_big_le")) fun a b => decide (a ≤ b)
   word : GoodWord (E (sym "lean_big_usize_to_nat"))
   ovf : GoodOvf (E (sym "lean_nat_overflow_mul"))
-  pow : NewFn2 (E (sym "lean_nat_pow")) (· ^ ·)
-  shiftl : NewFn2 (E (sym "lean_nat_shiftl")) (· <<< ·)
   shiftr : NewFn2 (E (sym "lean_nat_big_shiftr")) (· >>> ·)
   bit : ∀ o : BitOp, GoodFn2 (E (sym o.big)) Big2 o.sem
-  gcd : GoodFn2 (E (sym "lean_nat_gcd")) (fun _ _ => True) Nat.gcd
-  log2 : NatBox1N limbRep (E (sym "lean_nat_log2")) Nat.log2
+  /-- The linked primitives, of any arity. -/
+  calls : ∀ e ∈ natCalls, GoodFnN (E (sym e.sym)) e.ar e.f
+
+/-- The runtime has no function for a kernel of `natKernels`: a call of it fails. -/
+theorem fullRuntime_kernels {W : Wrapper} {F : Nat} {K : CallOracle} :
+    ∀ e ∈ natKernels, fullRuntime W T F K (sym e.sym) = fun _ _ => .fail none := by
+  intro e he
+  obtain ⟨h1, h2, h3⟩ := bigRuntime_kernels e he
+  unfold fullRuntime
+  rw [layer_none W T F _ ((show ∀ k ∈ natKernels, ∀ f ∈ glFns, k.sym ≠ f.name by decide +kernel) e he)]
+  exact bigRuntime_other W T F K h1 h2 h3
 
 /-- **The runtime of VeIR functions only adds objects**, at every fuel. -/
 theorem fullRuntime_good {W : Wrapper} (hW : W.Ok)
@@ -237,10 +274,21 @@ theorem fullRuntime_good {W : Wrapper} (hW : W.Ok)
     layer_mem W T F _ glFns_names (f := log2Fn) (by simp [glFns])
   have hZ : ClzSpec (bigRuntime W T F K (sym "pg_limb_clz")) := by
     unfold bigRuntime; rw [layer_none _ _ _ _ (by decide)]; exact hV.clz
-  refine ⟨?_, ?_, ?_, ?_, ?_, hmod.eq, hmod.lt, hmod.le, ?_, ?_, ?_, ?_, ?_, fun o => ?_,
-    eg ▸ (gcdFn_spec gm (fun a m r h hn => (bigRuntime_nla hW T F hKn _ a m r h hn).1) F).wrap hW,
-    el ▸ (log2Fn_box hT hP (hC.up W T F (by decide)) hZ F).wrap hW⟩
-  case refine_11 =>
+  have hgcd : GoodFn2 (fullRuntime W T F K (sym "lean_nat_gcd")) (fun _ _ => True) Nat.gcd :=
+    eg ▸ (gcdFn_spec gm (fun a m r h hn => (bigRuntime_nla hW T F hKn _ a m r h hn).1) F).wrap hW
+  have hlog : NatBox1N limbRep (fullRuntime W T F K (sym "lean_nat_log2")) Nat.log2 :=
+    el ▸ (log2Fn_box hT hP (hC.up W T F (by decide)) hZ F).wrap hW
+  have hpow : NewFn2 (fullRuntime W T F K (sym "lean_nat_pow")) (· ^ ·) := by
+    rw [e (by decide)]
+    exact fn powFn (by simp [bigFns]) ▸
+      (powFn_spec hC' hM (fun a m r h hn => (hMn _ a m r h hn).1) F).wrap hW
+  have hshl : NewFn2 (fullRuntime W T F K (sym "lean_nat_shiftl")) (· <<< ·) := by
+    rw [e (by decide)]
+    exact fn shiftlFn (by simp [bigFns]) ▸ (shiftlFn_spec hC' F).wrap hW
+  refine ⟨?_, ?_, ?_, ?_, ?_, hmod.eq, hmod.lt, hmod.le, ?_, ?_, ?_, fun o => ?_,
+    natCalls_cases (goodFnN_two (hpow.good _)) (goodFnN_two (hshl.good _)) (goodFnN_two hgcd) (goodFnN_box hlog)
+      fun k hk => goodFnN_fail fun _ _ => ⟨none, by rw [fullRuntime_kernels k hk]⟩⟩
+  case refine_9 =>
     have h := fn o.fn (by cases o <;> simp [bigFns, BitOp.fn])
     rw [o.fn_name] at h
     rw [e (by cases o <;> decide), h]
@@ -254,9 +302,6 @@ theorem fullRuntime_good {W : Wrapper} (hW : W.Ok)
   · exact fn (ofWordFn "lean_big_usize_to_nat") (by simp [bigFns]) ▸
       (ofWord_good hC.limb.alloc F _).wrap hW
   · exact fn ovfMulFn (by simp [bigFns]) ▸ (ovfMulFn_spec hC' hL3 F).wrap hW
-  · exact fn powFn (by simp [bigFns]) ▸
-      (powFn_spec hC' hM (fun a m r h hn => (hMn _ a m r h hn).1) F).wrap hW
-  · exact fn shiftlFn (by simp [bigFns]) ▸ (shiftlFn_spec hC' F).wrap hW
   · exact fn shiftrFn (by simp [bigFns]) ▸ (shiftrFn_spec hC' F).wrap hW
 
 end PureVeir.Proof.RcBig.MpnG

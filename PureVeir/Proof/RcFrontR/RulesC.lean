@@ -26,7 +26,7 @@ attribute [local instance] rankAny
 /-- The lemmas about `Held` carry an argument that they do not use. -/
 local instance liveRulesC : PureVeir.Proof.RcMain.Live.LiveB := ⟨False, 0⟩
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [NumM] [LiveB] [BorB]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [NumM] [LiveB] [BorB] [CntBound]
 
 /-- **The partial-application rule under the counted heap**: `let y := pap f xs; init y` (the
     pass's counted header store) for a declaration `f` with more parameters than `xs`, the
@@ -34,7 +34,7 @@ variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBl
     and initialised with count `1`, the references of `xs` move into it, `y` is owned with the new
     reference and bound to `pap f vs`. -/
 theorem sim_pap_cntJ {wo : Arena.W} (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a (padO wo m))
-    {R : RtCtx} [NoKinds R] {Pg : IProg} (hprog : ctx.prog = Pg) {M : MemoryState} {U : List CEnt}
+    {R : RtCtx} [KindsK R] {Pg : IProg} (hprog : ctx.prog = Pg) {M : MemoryState} {U : List CEnt}
     {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B : Nat}
     {d : LetDecl .impure} {k : Code .impure} {f : Name} {fd : Decl .impure} {ps : List RTy}
     {rt : RTy} {args : Array (Arg .impure)} {xs : List FVarId} {vs : List IVal}
@@ -91,7 +91,7 @@ theorem sim_pap_cntJ {wo : Arena.W} (hcall : ∀ a m, call (sym "pg_alloc") a m 
       ListRel (VarAddr env regs₀) xs Lxs ∧ ListRel (VarAddr env regs₀) O L' ∧
       ListRel (VarAddr env regs₀) V Bw ∧ CountViewD (U.map CEnt.a) D m₀ m₁ ∧ HeapInv m₀ ∧
       VS R M (xs ++ O) V W env ρ regs₀ K G m₀ ∧ CHeap K U m₁ G (Lxs ++ (L' ++ Tx)) ∧
-      CClosed G (Lxs ++ (L' ++ Tx)) ∧ total G (Lxs ++ (L' ++ Tx)) + B < 2 ^ 32 ∧
+      CClosed G (Lxs ++ (L' ++ Tx)) ∧ total G (Lxs ++ (L' ++ Tx)) + B < CntBound.W ∧
       (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (Lxs ++ (L' ++ Tx)) ++ G.flatMap CEnt.ws)
     let Mid : String → Nat → Regs → MemoryState → Prop := fun r n regs m => ∃ qs : List Pointer,
       (n₀ ≤ n ∧ OldName n r ∧ AgreeBelow n₀ regs₀ regs ∧
@@ -230,7 +230,7 @@ theorem sim_pap_cntJ {wo : Arena.W} (hcall : ∀ a m, call (sym "pg_alloc") a m 
           (listRel_imp_mem hLO fun z hz p h => h.let (hyO' z hz) hnb hag'),
         listRel_imp_mem hV fun z hz p h => h.let (hyV' z hz) hnb hag',
         m₀', _, e :: G, K, hv'', hinv', hvsn, hch', hcl', ?_, ?_⟩
-      · change total (e :: G) (P.address.toNat :: (L' ++ Tx)) + (B - 1) < 2 ^ 32
+      · change total (e :: G) (P.address.toNat :: (L' ++ Tx)) + (B - 1) < CntBound.W
         rw [htot]; omega
       · intro p hp
         rcases hBw p hp with h1 | h1
@@ -249,7 +249,7 @@ theorem sim_pap_cntJ {wo : Arena.W} (hcall : ∀ a m, call (sym "pg_alloc") a m 
 
 /-- `sim_app_cntJ` with the continuation's triple only for the results of the evaluation; for the
     other values the continuation's structure (`h0`). -/
-theorem sim_app_cntJR {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
+theorem sim_app_cntJR {R : RtCtx} [KindsK R] [CntR R] {Pg : IProg} {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
     {ρ : IEnv} {O V V' : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B Bk : Nat} {Bf : IVal → IVal → Nat}
     {Pre : IVal → IVal → Prop} {d : LetDecl .impure} {k : Code .impure} {h x : FVarId} {vh vx : IVal}
     (hN : ctx.applyN = false)
@@ -297,7 +297,7 @@ theorem sim_app_cntJR {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M : MemoryS
         VS R M O V' W env ρ regs₀ K G' m₀' ∧
         CountViewD (U'.map CEnt.a) D' m₀' m ∧ HeapInv m₀' ∧ RObj R m₀' w p ∧
         CHeap K U' m G' (p :: (L' ++ Tx)) ∧ CClosed G' (p :: (L' ++ Tx)) ∧
-        total G' (p :: (L' ++ Tx)) + Bk < 2 ^ 32
+        total G' (p :: (L' ++ Tx)) + Bk < CntBound.W
     refine CTripleJ.bind (Q' := fun bs r n regs m => Mid r n regs m) (fun bs => ?_) fun r => ?_
     · rw [hval]
       refine Triple.of_run_eq (genLet_fvar1 hN env h (.fvar x)) ?_

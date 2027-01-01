@@ -8,7 +8,7 @@ public import PureVeir.Proof.EmitReal.Obj
 `RX R E I` at the encodings `E` of pass B relates a value that `E` decodes (an array or an
 integer) to a runtime object of Lean's own layout, and every other value as `RObj` does. A value
 none of whose subvalues is decoded (`DeepPlain E v`) is related by `RX` exactly when it is related
-by `RObj` (`rx_iff_robj_of_deepPlain`), so every statement of the earlier rows over `RObj` holds
+by `RObj` (`rx_iff_robj_of_deepPlain`), so every statement over `RObj` holds
 over `RX` for such values; `rx_none_iff` is the case `E = REnc.none`, where every value is deeply
 plain (`deepPlain_none`).
 
@@ -92,7 +92,8 @@ theorem robj_of_rx_plain_all :
   · induction h using RX.rec (motive_2 := fun vs a _ => DeepPlainL E vs → RFields R m vs a)
       (motive_3 := fun _ _ _ => True) with
     | arr hv => exact fun hp => absurd hv (by rw [hp.plain.1]; simp)
-    | int _ h2 => exact fun hp => absurd h2 (by rw [hp.plain.2]; simp)
+    | int _ h2 => exact fun hp => absurd h2 (by rw [hp.plain.2.1]; simp)
+    | byt _ _ h3 => exact fun hp => absurd h3 (by rw [hp.plain.2.2]; simp)
     | erased _ h2 => exact fun _ => by rw [RObj]; exact h2
     | num _ h2 => exact fun _ => by rw [RObj]; exact h2
     | ctorBox _ h2 h3 h4 h5 h6 => exact fun _ => by rw [RObj_ctorN]; exact .inl ⟨h2, h3, h4, rfl, rfl, h5, h6⟩
@@ -105,7 +106,8 @@ theorem robj_of_rx_plain_all :
   · induction h using RXF.rec (motive_1 := fun v a _ => DeepPlain E v → RObj R m v a)
       (motive_3 := fun _ _ _ => True) with
     | arr hv => rename_i hp; exact absurd hv (by rw [hp.plain.1]; simp)
-    | int _ h2 => rename_i hp; exact absurd h2 (by rw [hp.plain.2]; simp)
+    | int _ h2 => rename_i hp; exact absurd h2 (by rw [hp.plain.2.1]; simp)
+    | byt _ _ h3 => rename_i hp; exact absurd h3 (by rw [hp.plain.2.2]; simp)
     | erased _ h2 => rw [RObj]; exact h2
     | num _ h2 => rw [RObj]; exact h2
     | ctorBox _ h2 h3 h4 h5 h6 => rw [RObj_ctorN]; exact .inl ⟨h2, h3, h4, rfl, rfl, h5, h6⟩
@@ -148,7 +150,8 @@ theorem rx_ctor_inv {i : CtorInfo} {os : List IVal} {sc : List (Nat × Nat)} {a 
         os.length = i.size ∧ RXF R E I m os (a + ctorObjOff 0) ∧ ScalarsAt R m a i sc) := by
   cases h with
   | arr h1 => rw [hp.1] at h1; cases h1
-  | int _ h2 => rw [hp.2] at h2; cases h2
+  | int _ h2 => rw [hp.2.1] at h2; cases h2
+  | byt _ _ h3 => rw [hp.2.2] at h3; cases h3
   | ctorBox _ h2 h3 h4 h5 h6 => exact .inl ⟨rfl, rfl, h2, h3, h4, h5, h6⟩
   | ctor _ h2 h3 h4 h5 h6 _ => exact .inr ⟨h2, h3, h4, h5, h6⟩
 
@@ -159,7 +162,8 @@ theorem rx_pap_inv {f : Lean.Name} {us : List IVal} {a : Nat} (hp : E.Plain (.pa
       us.length < R.arity f := by
   cases h with
   | arr h1 => rw [hp.1] at h1; cases h1
-  | int _ h2 => rw [hp.2] at h2; cases h2
+  | int _ h2 => rw [hp.2.1] at h2; cases h2
+  | byt _ _ h3 => rw [hp.2.2] at h3; cases h3
   | pap _ h2 h3 h4 => exact ⟨h2, h3, h4⟩
 
 /-- The word of an object field: `RXF` at the field's address gives the stored word and `RX` of

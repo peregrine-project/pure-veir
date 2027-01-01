@@ -75,10 +75,10 @@ theorem loopFnIf_inc : loopFnIf lp incFnLit = incFnLit := by
     · rfl
     · rw [ite_eq_left (by decide)]
 
-theorem loopFnIf_dec : loopFnIf lp decFnNLit = decFnNLit := by
+theorem loopFnIf_dec : loopFnIf lp decFnI = decFnI := by
   cases lp
   · rfl
-  · show loopFn decFnNLit = decFnNLit
+  · show loopFn decFnI = decFnI
     unfold loopFn
     split
     · rfl
@@ -97,7 +97,7 @@ theorem loopChk_sound (h : loopChk lp t = true) : loopOKT lp t = true ∧
 
 /-- The functions of the knot have their shapes in the parsed module. -/
 theorem shapedL (hl : ∀ q ∈ t, inlineDec q.2 ∈ C.module.funcs) (hi : incFnLit ∈ C.module.funcs)
-    (hd : decFnNLit ∈ C.module.funcs) (hck : loopChk lp t = true) (hO : rcOutL alc on lp t = true)
+    (hd : decFnI ∈ C.module.funcs) (hck : loopChk lp t = true) (hO : rcOutL alc on lp t = true)
     (hP : rcParsedL M T alc on lp t (arMod alc on (loopMod lp C)) = true) (fuel : Nat) :
     RcShapedN M T (fueled fuel (tableLT alc on lp t)) := by
   have hp : ∀ fn ∈ C.module.funcs,
@@ -114,7 +114,7 @@ theorem shapedL (hl : ∀ q ∈ t, inlineDec q.2 ∈ C.module.funcs) (hi : incFn
     exact shapedB_sound h1
   simp only [rcOutL, Bool.and_eq_true] at hO
   have h1 := hp _ hi (by rw [loopFnIf_inc, alcFn_inc, tagFn_inc]; decide +kernel)
-  have h2 := hp _ hd (by rw [loopFnIf_dec, alcFn_dec, tagFn_dec]; decide +kernel)
+  have h2 := hp _ hd (by rw [loopFnIf_dec, alcFn_dec, tagFn_dec]; exact decFnI_ne)
   rw [loopFnIf_inc, alcFn_inc, tagFn_inc] at h1
   rw [loopFnIf_dec, alcFn_dec, tagFn_dec] at h2
   refine ⟨h1, h2, fun q hq => ?_⟩
@@ -141,7 +141,7 @@ theorem noBigL (h : (t.all fun q => q.1 != sym "pg_free_big") = true) (fuel : Na
 /-- **From the arena's knot over the table with loops to the interpreter's run**, for any table. -/
 theorem level_loop (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
     (hK : KernelRuns (interpretSym M)) (hl : ∀ q ∈ t, inlineDec q.2 ∈ C.module.funcs)
-    (hi : incFnLit ∈ C.module.funcs) (hd : decFnNLit ∈ C.module.funcs) (hck : loopChk lp t = true)
+    (hi : incFnLit ∈ C.module.funcs) (hd : decFnI ∈ C.module.funcs) (hck : loopChk lp t = true)
     (hO : rcOutL alc on lp t = true) (hP : rcParsedL M T alc on lp t (arMod alc on (loopMod lp C)) = true)
     (hbig : (t.all fun q => q.1 != sym "pg_free_big") = true) {s : ByteArray} (hs : sgRt s = none)
     {lo hi' k : Nat} {m : MemoryState} (hst : ArStart lo hi' m) {F fi fuel n : Nat}
@@ -323,14 +323,14 @@ end
 
 section
 variable {vctx : WfIRContext OpCode} {M : ModuleEnv vctx} {T : MTy → TypeAttr} {alc on lp : Bool} {e : FVarId}
-  {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc fs : Nat} {A : Tab}
+  {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc : Nat}
 
 /-- **The program theorem of the emitter with reset and reuse, with two allocators and with loops**: the statement
     of `rcFrontS_num` for the module `arMod alc on (loopMod lp C)`. The premises on the table are those of
     `rcFrontB_num_loop`. -/
 theorem rcFrontS_num_loop (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
     (hK : KernelRuns (interpretSym M)) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hL : loopChk lp (tableGR root X) = true) (hO : rcOutL alc on lp (tableGR root X) = true)
     (hP : rcParsedL M T alc on lp (tableGR root X) (arMod alc on (loopMod lp C)) = true)
     (hA : arCheckL lp (tableGR root X) (X.Cs root) root = true) {n₀ k : Nat}
@@ -342,11 +342,10 @@ theorem rcFrontS_num_loop (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M
     ∀ F fi fuel n, ∃ op, knotM (numMul M T F) T fi
       (fueled (fuel + 4) (tableLT alc on lp (tableGR root X))) n (sym (mangle (nameStr root))) #[] m =
         .fail op := by
-  simp only [rcCheckT, Bool.and_eq_true] at h
-  have h1 := h.1
+  have h1 := h
   simp only [rcCheckR, Bool.and_eq_true] at h1
-  obtain ⟨b, hb⟩ := sizes_of_flow h.2 (srcB_sound h1.1.1).2.2.2.1 (callDecl_srcD h1.1.1 hrun)
-  obtain ⟨⟨m₁, hrun'⟩, h4⟩ := counted_run h.1 hrun hb
+  obtain ⟨b, hb⟩ := budget_of_check h (callDecl_srcD h1.1.1 hrun)
+  obtain ⟨⟨m₁, hrun'⟩, h4⟩ := counted_run h hrun hb
   have hcost' := Nat.lt_of_le_of_lt h4 (hcost _ _ hb)
   have hg := h1.1.2
   have G := cntGate_sound hg
@@ -396,7 +395,7 @@ open PureVeir.Proof.ArenaHm in
 /-- `rcFrontS_num_loop` from the start of the module, with `hm` computed. -/
 theorem rcFrontS_num_loop_start (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M)
     (hR : ownShapesB M T = true) (hK : KernelRuns (interpretSym M)) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hL : loopChk lp (tableGR root X) = true) (hO : rcOutL alc on lp (tableGR root X) = true)
     (hP : rcParsedL M T alc on lp (tableGR root X) (arMod alc on (loopMod lp C)) = true)
     (hA : arCheckL lp (tableGR root X) (X.Cs root) root = true) {n₀ k : Nat}

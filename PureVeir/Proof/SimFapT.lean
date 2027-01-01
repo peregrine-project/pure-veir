@@ -53,16 +53,20 @@ theorem SigT.of_obj {Pg : IProg} {f : Name} {d : Decl .impure} (h : ObjSig Pg f 
 /-- The builtins with a specification: the emitted function of each is proved to
     meet its λpure meaning (`PrimSpec.lean`). -/
 def specPrims : List Name :=
-  [``Nat.decEq, ``Nat.beq, ``Nat.decLt, ``Nat.blt, ``Nat.decLe, ``Nat.ble, ``Nat.add, ``Nat.sub, ``Nat.mul, ``Nat.div, ``Nat.mod, ``Nat.shiftRight, ``Nat.pow, ``Nat.shiftLeft, ``Nat.gcd, ``Nat.log2, ``Nat.land, ``Nat.lor, ``Nat.xor, ``UInt8.add, ``UInt8.sub, ``UInt8.mul, ``UInt8.xor, ``UInt8.div, ``UInt8.ofNat, ``UInt8.toNat, ``UInt16.add, ``UInt16.ofNat, ``UInt16.toNat, ``UInt32.add, ``UInt32.ofNat, ``UInt32.toNat, ``UInt32.decLt, ``UInt64.add, ``UInt64.mul, ``UInt64.mod, ``UInt64.shiftLeft, ``UInt64.decEq, ``UInt64.ofNat, ``UInt64.toNat, `getObjTagNat,
+  [``Nat.decEq, ``Nat.beq, ``Nat.decLt, ``Nat.blt, ``Nat.decLe, ``Nat.ble, ``Nat.add, ``Nat.sub, ``Nat.mul, ``Nat.div, ``Nat.mod, ``Nat.shiftRight, ``Nat.land,``Nat.lor, ``Nat.xor, ``UInt8.add, ``UInt8.sub, ``UInt8.mul, ``UInt8.xor, ``UInt8.div, ``UInt8.ofNat, ``UInt8.toNat, ``UInt16.add, ``UInt16.ofNat, ``UInt16.toNat, ``UInt32.add, ``UInt32.ofNat, ``UInt32.toNat, ``UInt32.decLt, ``UInt64.add, ``UInt64.mul, ``UInt64.mod, ``UInt64.shiftLeft, ``UInt64.decEq, ``UInt64.ofNat, ``UInt64.toNat, `getObjTagNat,
    ``USize.mul, ``USize.sub, ``USize.ofNat, ``USize.toNat,
    -- The other 64-bit builtins (`PureVeir/Proof/UIntPassB/Spec64.lean`)
    ``UInt64.sub, ``UInt64.div, ``UInt64.land, ``UInt64.lor, ``UInt64.xor, ``UInt64.shiftRight, ``UInt64.decLt, ``UInt64.decLe, ``UInt64.complement, ``UInt64.neg,
    ``USize.add, ``USize.div, ``USize.mod, ``USize.land, ``USize.lor, ``USize.xor, ``USize.shiftLeft, ``USize.shiftRight, ``USize.decEq, ``USize.decLt, ``USize.decLe, ``USize.complement, ``USize.neg,
    -- The other 8-, 16- and 32-bit builtins (`PureVeir/Proof/FUInt/SpecW.lean`)
-   ``UInt8.mod, ``UInt8.land, ``UInt8.lor, ``UInt8.shiftLeft, ``UInt8.shiftRight, ``UInt8.complement, ``UInt8.neg, ``UInt8.decEq, ``UInt8.decLt, ``UInt8.decLe, ``UInt16.sub, ``UInt16.mul, ``UInt16.div, ``UInt16.xor, ``UInt16.mod, ``UInt16.land, ``UInt16.lor, ``UInt16.shiftLeft, ``UInt16.shiftRight, ``UInt16.complement, ``UInt16.neg, ``UInt16.decEq, ``UInt16.decLt, ``UInt16.decLe, ``UInt32.sub, ``UInt32.mul, ``UInt32.div, ``UInt32.xor, ``UInt32.mod, ``UInt32.land, ``UInt32.lor, ``UInt32.shiftLeft, ``UInt32.shiftRight, ``UInt32.complement, ``UInt32.neg, ``UInt32.decEq, ``UInt32.decLe]
+   ``UInt8.mod, ``UInt8.land, ``UInt8.lor, ``UInt8.shiftLeft, ``UInt8.shiftRight, ``UInt8.complement, ``UInt8.neg, ``UInt8.decEq, ``UInt8.decLt, ``UInt8.decLe, ``UInt16.sub, ``UInt16.mul, ``UInt16.div, ``UInt16.xor, ``UInt16.mod, ``UInt16.land, ``UInt16.lor, ``UInt16.shiftLeft, ``UInt16.shiftRight, ``UInt16.complement, ``UInt16.neg, ``UInt16.decEq, ``UInt16.decLt, ``UInt16.decLe, ``UInt32.sub, ``UInt32.mul, ``UInt32.div, ``UInt32.xor, ``UInt32.mod, ``UInt32.land, ``UInt32.lor, ``UInt32.shiftLeft, ``UInt32.shiftRight, ``UInt32.complement, ``UInt32.neg, ``UInt32.decEq, ``UInt32.decLe] ++
+  -- The linked primitives, of any arity (`PureVeir/Semantics/NatCall.lean`)
+  natCalls.map (·.name)
 
-/-- `f` is a builtin with a specification, called at the signature of `builtinSig` (row
-    the builtin-specification development). -/
+theorem natCalls_specPrims {e : NatCall} (h : e ∈ natCalls) : e.name ∈ specPrims :=
+  List.mem_append_right _ (List.mem_map_of_mem h)
+
+/-- `f` is a builtin with a specification, called at the signature of `builtinSig`. -/
 def PrimSig (Pg : IProg) (f : Name) (ps : List RTy) (rt : RTy) : Prop :=
   Pg.decl? f = none ∧ f ∈ specPrims ∧ builtinSig f = some (ps, rt)
 

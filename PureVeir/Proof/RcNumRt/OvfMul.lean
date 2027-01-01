@@ -31,8 +31,8 @@ namespace PureVeir.Proof.Mpn.Cnt
 open PureVeir.Proof.RcBig (Grow)
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure PureVeir.Proof
 
-/-- The assumption of the multiplication development. No theorem of the counted chains has it as a hypothesis any more (row
-    the joined-number development); it is here for its refutation. -/
+/-- The assumption of the multiplication development. No theorem of the counted chains has it as a hypothesis any more;
+    it is here for its refutation. -/
 def OvfMulOK (f : Ext) : Prop := ∀ a m r, ovfMulModel a m = .ok r → f a m = .ok r
 
 /-- `m'` is `m` with new dead heap objects: the objects of `m`, live or dead, and their bytes are unchanged. -/
@@ -149,7 +149,7 @@ variable {vctx : WfIRContext OpCode} {M : ModuleEnv vctx} {T : MTy → TypeAttr}
 
 theorem moduleCnt_ovfNew (hT : TOK T) (hK : KernelRuns (interpretSym M)) (F : Nat) :
     OvfNewC (moduleCnt M T F (sym "lean_nat_overflow_mul")) :=
-  cntRuntime_ovfNew (checkedRun_ok T) hT.int hT.ptr F (kernelRuns_obj (hK.check fun _ => rfl))
+  cntRuntime_ovfNew (checkedRun_ok T) hT.int hT.ptr F (cntKernels_runs hK)
 
 /-- **The weaker condition for the runtime inside a module.** A run that returns is a run of VeIR's interpreter of the
     module (`moduleCnt_le_mask`), with the same result and memory. -/

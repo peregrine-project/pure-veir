@@ -1,6 +1,6 @@
 module
 
-public import PureVeir.Proof.RcNumRt.Code
+public import PureVeir.Proof.RcNumRt.Fns
 public import PureVeir.Proof.RcFree.DecLit
 
 /-!

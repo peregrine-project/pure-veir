@@ -118,6 +118,41 @@ def NatFnAll1 (N : NatRep)
     OkOrFail (f #[.addr (.val p)] m) fun r =>
       RtAlloc m r.1 ∧ ∃ p' : Pointer, r.2 = #[.addr (.val p')] ∧ NatObj N r.1 p'.address.toNat (op a)
 
+/-- The pointers of a list of arguments, as values of VeIR. -/
+abbrev linkArgs (xs : List (Pointer × Nat)) : List RuntimeValue := xs.map fun x => .addr (.val x.1)
+
+/-- **The model of a linked primitive of any arity** (`natCalls`, arguments borrowed): on `ar` objects
+    `x.1` that represent the numbers `x.2`, the entry point fails or returns an object that represents
+    `op` of the numbers, allocated outside the existing objects (`RtAlloc`: the arguments are
+    unchanged). `NatFnAll` and `NatFnAll1` are the cases of two and one arguments (`natFnN_two`,
+    `natFnN_one`). -/
+def NatFnN (N : NatRep)
+    (f : Array RuntimeValue → MemoryState → Interp (MemoryState × Array RuntimeValue))
+    (ar : Nat) (op : List Nat → Nat) : Prop :=
+  ∀ (m : MemoryState) (xs : List (Pointer × Nat)), HeapInv m → xs.length = ar →
+    (∀ x ∈ xs, NatObj N m x.1.address.toNat x.2) →
+    OkOrFail (f (linkArgs xs).toArray m) fun r =>
+      RtAlloc m r.1 ∧ ∃ p' : Pointer, r.2 = #[.addr (.val p')] ∧
+        NatObj N r.1 p'.address.toNat (op (xs.map (·.2)))
+
+theorem natFnN_two {N : NatRep} {f : Array RuntimeValue → MemoryState → Interp (MemoryState × Array RuntimeValue)}
+    {op : List Nat → Nat} : NatFnN N f 2 op ↔ NatFnAll N f fun a b => op [a, b] := by
+  constructor
+  · intro h m p q a b hm ha hb
+    exact h m [(p, a), (q, b)] hm rfl (by simp [ha, hb])
+  · intro h m xs hm hl hx
+    match xs, hl with
+    | [(p, a), (q, b)], _ => exact h m p q a b hm (hx (p, a) (by simp)) (hx (q, b) (by simp))
+
+theorem natFnN_one {N : NatRep} {f : Array RuntimeValue → MemoryState → Interp (MemoryState × Array RuntimeValue)}
+    {op : List Nat → Nat} : NatFnN N f 1 op ↔ NatFnAll1 N f fun a => op [a] := by
+  constructor
+  · intro h m p a hm ha
+    exact h m [(p, a)] hm rfl (by simp [ha])
+  · intro h m xs hm hl hx
+    match xs, hl with
+    | [(p, a)], _ => exact h m p a hm (hx (p, a) (by simp))
+
 /-- The model of `lean_nat_pow`. -/
 abbrev NatPowFn (N : NatRep)
     (f : Array RuntimeValue → MemoryState → Interp (MemoryState × Array RuntimeValue)) : Prop :=
@@ -147,10 +182,34 @@ structure RtModels (N : NatRep) (E : CallOracle) : Prop where
   uint32OfNat : UOfBigNat N 32 (E (sym "lean_uint32_of_big_nat"))
   uint64OfNat : UOfBigNat N 64 (E (sym "lean_uint64_of_big_nat"))
   usizeOfNat : UOfBigNat N 64 (E (sym "lean_usize_of_big_nat"))
-  pow : NatFnAll N (E (sym "lean_nat_pow")) (· ^ ·)
-  shiftl : NatFnAll N (E (sym "lean_nat_shiftl")) (· <<< ·)
-  gcd : NatFnAll N (E (sym "lean_nat_gcd")) Nat.gcd
-  log2 : NatFnAll1 N (E (sym "lean_nat_log2")) Nat.log2
+  /-- The linked primitives, of any arity. -/
+  calls : ∀ e ∈ natCalls, NatFnN N (E (sym e.sym)) e.ar e.f
+
+/-- A property of the entries of `natCalls` from the four functions of Lean's runtime and the rest. -/
+theorem natCalls_cases {P : NatCall → Prop}
+    (pow : P ⟨``Nat.pow, 2, "lean_nat_pow", fun | [a, b] => a ^ b | _ => 0⟩)
+    (shiftl : P ⟨``Nat.shiftLeft, 2, "lean_nat_shiftl", fun | [a, b] => a <<< b | _ => 0⟩)
+    (gcd : P ⟨``Nat.gcd, 2, "lean_nat_gcd", fun | [a, b] => Nat.gcd a b | _ => 0⟩)
+    (log2 : P ⟨``Nat.log2, 1, "lean_nat_log2", fun | [a] => Nat.log2 a | _ => 0⟩)
+    (rest : ∀ e ∈ natKernels, P e) : ∀ e ∈ natCalls, P e := by
+  intro e he
+  rw [← List.take_append_drop 4 natCalls, List.mem_append] at he
+  rcases he with he | he
+  · simp only [natCalls, List.take_succ_cons, List.take_zero, List.mem_cons, List.not_mem_nil, or_false] at he
+    rcases he with rfl | rfl | rfl | rfl <;> assumption
+  · exact rest e he
+
+theorem RtModels.pow {N : NatRep} {E : CallOracle} (h : RtModels N E) :
+    NatFnAll N (E (sym "lean_nat_pow")) (· ^ ·) := natFnN_two.mp (h.calls natCalls[0] (List.getElem_mem _))
+
+theorem RtModels.shiftl {N : NatRep} {E : CallOracle} (h : RtModels N E) :
+    NatFnAll N (E (sym "lean_nat_shiftl")) (· <<< ·) := natFnN_two.mp (h.calls natCalls[1] (List.getElem_mem _))
+
+theorem RtModels.gcd {N : NatRep} {E : CallOracle} (h : RtModels N E) :
+    NatFnAll N (E (sym "lean_nat_gcd")) Nat.gcd := natFnN_two.mp (h.calls natCalls[2] (List.getElem_mem _))
+
+theorem RtModels.log2 {N : NatRep} {E : CallOracle} (h : RtModels N E) :
+    NatFnAll1 N (E (sym "lean_nat_log2")) Nat.log2 := natFnN_one.mp (h.calls natCalls[3] (List.getElem_mem _))
 
 /-- An oracle that fails everywhere meets the models (every model allows failure). -/
 theorem RtModels.ofFail (N : NatRep) {E : CallOracle} (h : ∀ s a m, ∃ e, E s a m = .fail e) :
@@ -166,8 +225,7 @@ theorem RtModels.ofFail (N : NatRep) {E : CallOracle} (h : ∀ s a m, ∃ e, E s
     fun _ _ _ _ => hf _ _ _ _, fun _ _ _ _ => hf _ _ _ _, fun _ _ _ _ => hf _ _ _ _,
     fun _ _ _ _ _ _ => hf _ _ _ _, fun _ _ _ _ _ _ => hf _ _ _ _, fun _ _ _ _ _ _ => hf _ _ _ _,
     fun _ _ _ _ _ _ => hf _ _ _ _, fun _ _ _ _ _ _ => hf _ _ _ _,
-    fun _ _ _ _ _ _ _ _ => hf _ _ _ _, fun _ _ _ _ _ _ _ _ => hf _ _ _ _,
-    fun _ _ _ _ _ _ _ _ => hf _ _ _ _, fun _ _ _ _ _ => hf _ _ _ _⟩
+    fun _ _ _ _ _ _ _ => hf _ _ _ _⟩
 
 /-- The emitted function `fn` of the builtin `g` with parameter representations `ps` and result
     representation `rt` meets the λpure meaning of `g`: for a type map `T` that gives the integer
@@ -666,6 +724,11 @@ open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 /-- The symbols of the runtime entry points (`rtExterns`, `Emit.lean`). -/
 def rtNames : List String := rtExterns.map (·.name)
 
+/-- The symbol of every linked primitive is an external of the module. -/
+theorem natCalls_rtNames : ∀ e ∈ natCalls, e.sym ∈ rtNames := by
+  simp only [natCalls, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  and_intros <;> simp [rtNames, rtExterns]
+
 /-- An oracle that fails at every runtime entry point meets the models (every model allows
     failure). -/
 theorem RtModels.ofFailRt (N : NatRep) {E : CallOracle}
@@ -673,8 +736,9 @@ theorem RtModels.ofFailRt (N : NatRep) {E : CallOracle}
   have hf : ∀ s, s ∈ rtNames → ∀ a m (Q : MemoryState × Array RuntimeValue → Prop),
       OkOrFail (E (sym s) a m) Q :=
     fun s hs a m _ => let ⟨e, he⟩ := h s hs a m; .inl ⟨e, he⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
-    (simp only [NatFn2, NatCmp2, NatOfWord, NatOvfMul, UOfBigNat, NatFnAll, NatFnAll1]; intros; refine hf _ ?_ _ _ _;
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun e he _ _ _ _ _ => hf _ (natCalls_rtNames e he) _ _ _⟩ <;>
+    (simp only [NatFn2, NatCmp2, NatOfWord, NatOvfMul, UOfBigNat]; intros; refine hf _ ?_ _ _ _;
      simp [rtNames, rtExterns])
 
 end PureVeir.Proof

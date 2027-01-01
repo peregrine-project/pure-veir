@@ -76,14 +76,12 @@ theorem dirClo?_lit (p : Nat → Nat) (s : String) {n : Nat} (hn : 0 < n) :
 theorem inlineDec_one {f : MFunc} {b : MBlock} (hb : f.blocks = [b])
     (h : ∀ o ∈ b.ops.toList, isDecCall o = false) : inlineDec f = f := by
   unfold inlineDec
-  split
-  · rfl
-  · have := splitDec_nodec b.term 0 b.label b.args b.ops.toList [] h
-    obtain ⟨n, ps, r, bs⟩ := f
-    simp only at hb
-    subst hb
-    simp only [List.foldl_cons, List.foldl_nil, this, List.nil_append, List.reverse_nil]
-    rfl
+  have := splitDec_nodec b.term 0 b.label b.args b.ops.toList [] h
+  obtain ⟨n, ps, r, bs⟩ := f
+  simp only at hb
+  subst hb
+  simp only [List.foldl_cons, List.foldl_nil, this, List.nil_append, List.reverse_nil]
+  rfl
 
 theorem isDecCall_call {s : String} (hs : s ≠ "pg_dec") (r : String) (t : MTy) (as : List MArg) :
     isDecCall (.call r t s as) = false := by

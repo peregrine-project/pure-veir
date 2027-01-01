@@ -5,9 +5,9 @@ public import PureVeir.Compiler.Mlir
 /-!
 # MS: `MModule` with WasmSSA's level structure
 
-The structured level shared by the LLVM and Wasm back ends (route B′, WASM-0 T5 §2). Its
+The structured level shared by the LLVM and Wasm back ends (route B′). Its
 straight-line operations are `MModule`'s `MOp` constructors unchanged (`PureVeir.Compiler.Mlir`);
-its control is WasmSSA's level structure (upstream MLIR's `wasmssa` dialect as WASM-0 T2 reads it):
+its control is WasmSSA's level structure (upstream MLIR's `wasmssa` dialect):
 
 * a **level op** is a terminator with a body region (two for `ifte`) and, except `loop`, a
   successor, a block of the same region: `block` (WasmSSA `wasmssa.block … > ^succ`), `loop`
@@ -23,13 +23,13 @@ Every block carries its label, and every level op its successor's label (`SBlock
 `STerm.block … succ`, `STerm.ifte … succ`): the layout check of `PureVeir.Compiler.MSLay` relates
 the structured code to an existing CFG by labels.
 
-Deviations from WasmSSA and from T5 §2, with their reasons:
+Deviations from WasmSSA, with their reasons:
 
 * `loop` has no successor. MS has no `block_return` (every block ends with a terminator, and a
   branch to a loop's level re-enters the loop), so nothing reaches a loop's successor; with a
   successor, the layout would need a flat block that the emitter does not produce.
 * `block r inputs succ`: `inputs` are the arguments of the region's entry block (WasmSSA's
-  `$inputs`); T5 §2 names this field `succArgs`. The successor receives its arguments from the
+  `$inputs`). The successor receives its arguments from the
   branches to the level.
 * `branchTable` carries the case values with their levels (`cases : List (Nat × Nat)`), as
   LLVM's `switch` does, instead of a dense list of levels indexed by the value; the dense table

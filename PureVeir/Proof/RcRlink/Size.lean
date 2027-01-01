@@ -4,16 +4,19 @@ public import PureVeir.Proof.RcMain.AgreeP
 import all Lean.Compiler.LCNF.Basic
 
 /-!
-# The evaluator that checks the sizes of objects
+# The evaluator with a budget
 
-`callDeclS P n f vs` evaluates a call as `callDecl` does and stops (`stuck`) when a `cases` takes an
-alternative for a constructor with `k > 0` object fields and the value is no object of size `k`. It
+`callDeclS P n f vs` evaluates a call as `callDecl` does. It
 returns the value together with a budget: a bound for the references that a counted program with reset
 and reuse handles in this run. The budget is the one of `costCall` with these changes: a constructor is
 charged twice (a reuse passes its fields through one more call), an alternative with object fields has
 two units more (a reset), and a literal is always one unit.
 
-`callDeclS_sound`: a result of `callDeclS` is the result of `callDecl`.
+The evaluator does not ask that a value has as many fields as the alternative states: the emitted reset
+and reuse read the number of fields from the header of the object (`hdrOps`).
+
+`callDeclS_sound`: a result of `callDeclS` is the result of `callDecl`. The converse for a source program:
+`Total.lean`.
 
 The scalar fields (`uset`, `sset`, `uproj`, `sproj`) and the counting instructions are stuck: the
 fragment of the program theorems has no scalar fields, and a source has no counting instructions.
@@ -75,11 +78,19 @@ def altSz : Alt .impure → Nat
   | .ctorAlt i _ _ => i.size
   | _ => 0
 
-/-- The value has the size that the alternative states. -/
-def szOK (v : IVal) (a : Alt .impure) : Bool :=
-  altSz a == 0 || match v with
-    | .ctor ci _ _ => ci.size == altSz a
-    | _ => false
+/-- The alternative is for a constructor with a tag of a box or of an object: its value can be reset. -/
+def altTg : Alt .impure → Bool
+  | .ctorAlt i _ _ => decide (i.cidx < 245)
+  | _ => false
+
+/-- An alternative for a constructor is taken only for its tag. -/
+theorem altOf_tag {l : List (Alt .impure)} {t : Nat} {i : CtorInfo} {c : Code .impure} {h : Purity.impure = .impure}
+    (ha : altOf l t = some (.ctorAlt i c h)) : i.cidx = t := by
+  unfold altOf at ha
+  rcases Option.or_eq_some_iff.1 ha with h1 | ⟨-, h1⟩
+  · have h2 : isTag t (.ctorAlt i c h) = true := List.find?_some h1
+    exact beq_iff_eq.1 h2
+  · have := List.find?_some h1; cases this
 
 /-- The units of an alternative: two when it has object fields. -/
 def altCr (a : Alt .impure) : Nat := if altSz a = 0 then 0 else 2
@@ -106,11 +117,9 @@ mutual
       match ρ.find? c.discr with
       | some v =>
         match (tagOf v).bind (altOf c.alts.toList) with
-        | some a =>
-          if szOK v a then do
+        | some a => do
             let r ← evalCodeS P n ρ a.getCode
             .ok (r.1, altCr a + r.2)
-          else .stuck
         | none => .stuck
       | none => .stuck
     | _ + 1, ρ, .return x =>
@@ -233,13 +242,11 @@ theorem evalS_sound (P : IProg) : ∀ n,
         · rename_i v hv
           split at h
           · rename_i a ha
-            split at h
-            · obtain ⟨b, h2, h⟩ := bind_ok_inv h
-              cases h
-              obtain ⟨t, ht, hal⟩ := Option.bind_eq_some_iff.1 ha
-              simp only [evalCode, hv, Option.bind_some, ht, altOf_code, hal, Option.map_some]
-              exact iC _ _ _ h2
-            · cases h
+            obtain ⟨b, h2, h⟩ := bind_ok_inv h
+            cases h
+            obtain ⟨t, ht, hal⟩ := Option.bind_eq_some_iff.1 ha
+            simp only [evalCode, hv, Option.bind_some, ht, altOf_code, hal, Option.map_some]
+            exact iC _ _ _ h2
           · cases h
         · cases h
       | «return» x =>

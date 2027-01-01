@@ -81,7 +81,7 @@ instance (dr : List (Decl .impure)) (ss : List Sk) : NoKinds (rtR dr ss) := ⟨r
     reuse has `0 < n` fields: a constructor value without fields is a box, never the heap
     object that a reuse returns (`reuse_empty_unrelated`). -/
 def skOK (F : Name → List Bool) : Sk → Bool
-  | .reset _ _ => true
+  | .reset n _ => decide (n < 256)
   | .reuse t n => decide (t < 245) && decide (n < 256) && decide (0 < n)
   | .reuseD t n => decide (t < 245) && decide (n < 256) && decide (0 < n) &&
     decide (F (RCB.reuseName t n) = List.replicate (n + 1) true)
@@ -187,13 +187,8 @@ theorem typR_of_check (h : FragR dr ss F Yv Cs Bs) : TypR (progR dr ss) F Cs Bs 
       obtain ⟨-, hw⟩ := callDecl_sem_inv (h.sem _ hsm).1 hc
       have hok := (h.sem _ hsm).2
       simp only [skOK, Bool.and_eq_true, decide_eq_true_eq] at hok
-      simp only [semF] at hw
-      split at hw
-      · split at hw
-        · cases hw
-          exact .ctor _ _ hok.1.1.1 rfl rfl fun o ho => hvs o (List.mem_cons_of_mem _ ho)
-        · cases hw
-      · cases hw
+      obtain ⟨v, us, rfl, -, rfl⟩ := semF_reuseD hw
+      exact .ctor _ _ hok.1.1.1 rfl rfl fun o ho => hvs o (List.mem_cons_of_mem _ ho)
   · intro g hg
     obtain ⟨h1, h2, -, -⟩ := h.clo g hg
     obtain ⟨d, hd, rfl⟩ := List.mem_map.1 h1
@@ -212,12 +207,7 @@ theorem typR_of_check (h : FragR dr ss F Yv Cs Bs) : TypR (progR dr ss) F Cs Bs 
   · refine ⟨fun f n M hsp k vs w hw => ?_, fun f t n hsp => ?_⟩
     · obtain ⟨hm, rfl⟩ := spR_reset hsp
       obtain ⟨-, hw⟩ := callDecl_sem_inv (h.sem _ hm).1 hw
-      simp only [semF] at hw
-      split at hw
-      · split at hw
-        · rename_i ci os sc _ hn; cases hw; exact ⟨rfl, ci, os, sc, rfl, hn⟩
-        · cases hw
-      · cases hw
+      exact semF_reset hw
     · obtain ⟨hm, rfl⟩ := spR_reuse hsp
       have hok := (h.sem _ hm).2
       simp only [skOK, Bool.and_eq_true, decide_eq_true_eq] at hok

@@ -24,7 +24,7 @@ memory before, with the invariant kept. The scalar fields (`uset`/`sset` after t
 are not covered here.
 
 That the interpretation of the emitted operations computes these functions is not proved in this
-row (see the report: the operations are those of `genLet`, one `llvm.call @pg_alloc`, one
+file (the operations are those of `genLet`, one `llvm.call @pg_alloc`, one
 `llvm.store` per word, one `getelementptr` per offset).
 -/
 
@@ -228,8 +228,8 @@ def allocPap (m : MemoryState) (sym : ByteArray) (arity : Nat) (qs : List Pointe
   let m ← storeWords m (p.address.toNat + cloObjOff 0) qs
   return (m, p)
 
-/-- `store_fresh` for a store whose bytes are disjoint from the live heap objects of `m₀` (row
-    the allocator-split development). -/
+/-- `store_fresh` for a store whose bytes are disjoint from the live heap objects of `m₀` (used
+    where the allocator is split). -/
 theorem store_freshD {m₀ m m' : MemoryState} (he : Extends m₀ m) {b : Nat} {v : RuntimeValue}
     (hs : m.llvmStore (ptrAt b) v = .ok m') (hb : b + storeBytes v ≤ 2 ^ 64) (hb' : b < 2 ^ 64)
     (hfresh : ∀ c, HeapHolds m₀ c 1 → c < b ∨ b + storeBytes v ≤ c) :

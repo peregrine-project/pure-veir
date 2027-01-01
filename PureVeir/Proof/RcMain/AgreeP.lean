@@ -109,12 +109,13 @@ theorem litVal_in (l : LitValue) : VIn S (litVal l) := by
   cases l <;> first | exact .num _ | exact .str _
 
 /-- `P` and `Q` agree on `S`, which is closed under the references of the bodies; the builtins of
-    `S` return values in `S`. -/
+    `S` return values in `S` on values in `S`. -/
 structure Agree (S : Name → Prop) (P Q : IProg) : Prop where
   decl : ∀ f, S f → P.decl? f = Q.decl? f
   prim : ∀ f, S f → P.decl? f = none → P.prim? f = Q.prim? f
   closed : ∀ f d b, S f → P.decl? f = some d → d.value = .code b → CodeIn S b
-  res : ∀ f, S f → P.decl? f = none → ∀ ar g, P.prim? f = some (ar, g) → ∀ vs w, g vs = some w → VIn S w
+  res : ∀ f, S f → P.decl? f = none → ∀ ar g, P.prim? f = some (ar, g) → ∀ vs w,
+    (∀ v ∈ vs, VIn S v) → g vs = some w → VIn S w
 
 theorem Agree.arity {P Q : IProg} (h : Agree S P Q) {f : Name} (hf : S f) : P.arity? f = Q.arity? f := by
   unfold IProg.arity?
@@ -290,7 +291,7 @@ theorem agree_aux {P Q : IProg} (hA : Agree S P Q) : ∀ n,
           rw [hp] at h
           simp only at h
           split at h
-          · exact hA.res f hf hd ar g hp vs v (ofOption_ok h)
+          · exact hA.res f hf hd ar g hp vs v hvs (ofOption_ok h)
           · cases h
     · intro u vs v hu hvs h
       cases vs with
@@ -340,7 +341,7 @@ theorem agree_progC {ds ds' : List (Decl .impure)}
     have := hb f hf hn
     simp only [progFull, progC, this, ite_true]
   closed := hcl
-  res f hf hn ar g hp vs w hw := by
+  res f hf hn ar g hp vs w _ hw := by
     have hm := hb f hf hn
     obtain ⟨-, m, rfl⟩ := primNum_progC ds f ar g (by simp only [progC, hm, ite_true]; exact hp) vs w hw
     exact .num m

@@ -69,7 +69,7 @@ theorem shapedN_of_parsed (h : rcCheckBB e root ds projB = true) {C : Compiled}
     rw [tyFor_fueled fuel]
     exact shapedB_sound h1
   simp only [rcOutBB, Bool.and_eq_true] at hO
-  refine ⟨hp _ hi (by decide +kernel), hp _ hd (by decide +kernel), fun q hq => ?_⟩
+  refine ⟨hp _ hi (by decide +kernel), hp _ hd decFnI_ne, fun q hq => ?_⟩
   obtain ⟨q', hq', rfl⟩ := List.mem_map.1 hq
   have hb := List.all_eq_true.1 hO.2 q' hq'
   obtain ⟨q'', hq'', rfl⟩ := List.mem_map.1 hq'
@@ -114,9 +114,6 @@ theorem rcFrontB_level (hT : TOK T) (hM : RcHandlers M) (h : rcCheckBB e root ds
   have hf := (letI : OvfRt := ovfOf M
     rcMainBE_num_freed_emit hT8 hT32 hT16 hT64 hTp fi fuel G.ok G.frag hown hcomp hO.1.1 hbig
       G.root_decl G.root_ar (callDecl_gate h1 hrun) hcost hinv hgl hnla n)
-  have hno : NoBig (fueled fuel (tableIB e root ds projB)) := by
-    have := noBig_of_B hbig fuel
-    rwa [inlFns_fueled] at this
   rw [inlFns_fueled] at hf
   rcases hf with hf | ⟨r, hr, hq⟩
   · exact .inl hf
@@ -132,7 +129,7 @@ theorem rcFrontB_level (hT : TOK T) (hM : RcHandlers M) (h : rcCheckBB e root ds
       rw [he] at n1 n2 n3 n4
       simp [sgRt, n1, n2, n3, n4]
     obtain ⟨rt, hrt⟩ := (letI : OvfRt := ovfOf M; knotRCN_nullary hty hs hr)
-    exact (knotRCN_le_interp hT hM hty hsh hno fi n hrt (a := #[]) trivial hr).1
+    exact (knotRCN_le_interp hT hM hty hsh fi n hrt (a := #[]) trivial hnla hr).1
 
 /-- **The program theorem of the emitter with borrowed parameters.** `ds` is a λpure program, `root`
     its main function, `C` the emitter's output, `M` the parsed module. If the checks hold and `root`

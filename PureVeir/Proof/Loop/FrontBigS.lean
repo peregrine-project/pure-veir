@@ -24,21 +24,19 @@ open PureVeir.Proof.Mpn (KernelRuns)
 open PureVeir.Proof.RcMain.Free.Reu (tagsRB)
 
 variable {vctx : WfIRContext OpCode} {M : ModuleEnv vctx} {T : MTy → TypeAttr} {alc on lp : Bool}
-  {e : FVarId} {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc fs : Nat} {A : Tab}
+  {e : FVarId} {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc : Nat}
 
 /-- **The worlds of the functions with reset and reuse end**: every run of the model fails, or returns the number and
     leaves nothing else. -/
-theorem worldsEndS (hT : TOK T) (hX : cntOf e root ds K = X) (h : rcCheckT fc fs A e root ds X = true) {C : Compiled}
+theorem worldsEndS (hT : TOK T) (hX : cntOf e root ds K = X) (h : rcCheckR fc e root ds X = true) {C : Compiled}
     (hC : emitR e root ds K = .ok C) (hG : tagsRB X.dr = true) {n₀ k : Nat}
     (hrun : callDecl (progFull ds) n₀ root [] = .ok (.num k)) (hcost : BudgetS e root ds) {lo hi : Nat}
     {m : MemoryState} (hst : ArStart lo hi m) :
     WorldsEndJ T 4 (tableGR root X) (sym (mangle (nameStr root))) m k := by
-  simp only [rcCheckT, Bool.and_eq_true] at h
-  have h1 := h.1
+  have h1 := h
   simp only [rcCheckR, Bool.and_eq_true] at h1
-  obtain ⟨b, hb⟩ := sizes_of_flow h.2 (srcB_sound h1.1.1).2.2.2.1 (callDecl_srcD h1.1.1 hrun)
-  obtain ⟨⟨m₁, hrun'⟩, h4⟩ := counted_run h.1 hrun hb
-  have hcost' := Nat.lt_of_le_of_lt h4 (hcost _ _ hb)
+  obtain ⟨b, hb⟩ := budget_of_check h (callDecl_srcD h1.1.1 hrun)
+  obtain ⟨⟨m₁, hrun'⟩, h4⟩ := counted_run h hrun hb
   have G := cntGate_sound h1.1.2
   have hcomp := (emit_linkR hX h1.1.2 hC).1
   have hbig : "pg_free_big" ∉ namesR X.dr X.ss (X.Cs root) (X.Bs root) := fun hm => G.aux _ hm List.mem_cons_self
@@ -59,7 +57,7 @@ theorem worldsEndS (hT : TOK T) (hX : cntOf e root ds K = X) (h : rcCheckT fc fs
           o.live = false := fun l => by
     have := letI : NumB := numB m.objects.size
       Free.Reu.rcMainR_num_freedW (w := w) (mRt_cnt w) (by rw [mRt_free]; exact mFreeBig_ok) hT8 hT32 hT16 hTp fi fuel
-        G.frag hcomp hG hbig G.root_decl G.root_ar hrun' hcost' (modelMem_inv (l := l) hst.inv)
+        G.frag hcomp hG hbig G.root_decl G.root_ar hrun' (modelMem_inv (l := l) hst.inv)
         (modelMem_glob hst.glob) (hd l) n
     rw [hsz] at this
     exact this
@@ -73,7 +71,7 @@ theorem worldsEndS (hT : TOK T) (hX : cntOf e root ds K = X) (h : rcCheckT fc fs
     behind the counting and reuse instructions, where `tagsNB` does not look), and an arena of positive length. -/
 theorem rcFrontS_big (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
     (hK : KernelRuns (interpretSym M)) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hL : loopChk lp (tableGR root X) = true) (hO : rcOutL alc on lp (tableGR root X) = true)
     (hP : rcParsedL M T alc on lp (tableGR root X) (arMod alc on (loopMod lp C)) = true)
     (hA : arCheckLN lp (tableGR root X) (X.Cs root) root = true) (hG : tagsRB X.dr = true) {n₀ k : Nat}
@@ -84,15 +82,15 @@ theorem rcFrontS_big (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR
     ∀ F fi fuel n, ∃ op, knotAR (numRt M T F) T fi
       (fueled (fuel + 4) (tableLT alc on lp (tableGR root X))) n (sym (mangle (nameStr root))) #[] m = .fail op := by
   have h0 := h
-  simp only [rcCheckT, rcCheckR, Bool.and_eq_true] at h0
-  exact (rcFrontS_big_of hT hM hN hR hK hX h0.1.1.2 hC hL hO hP hA hlh hst
+  simp only [rcCheckR, Bool.and_eq_true] at h0
+  exact (rcFrontS_big_of hT hM hN hR hK hX h0.1.2 hC hL hO hP hA hlh hst
     (worldsEndS hT hX h hC hG hrun hcost hst)).1 hm
 
 /-- **`rcFrontS_big` without a premise on the model's run.** The third alternative: the run of the model, which uses no
     address again and has `2^62` bytes, fails at every call depth and fuel. -/
 theorem rcFrontS_big_or (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
     (hK : KernelRuns (interpretSym M)) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hL : loopChk lp (tableGR root X) = true) (hO : rcOutL alc on lp (tableGR root X) = true)
     (hP : rcParsedL M T alc on lp (tableGR root X) (arMod alc on (loopMod lp C)) = true)
     (hA : arCheckLN lp (tableGR root X) (X.Cs root) root = true) (hG : tagsRB X.dr = true) {n₀ k : Nat}
@@ -104,8 +102,8 @@ theorem rcFrontS_big_or (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) 
     ∀ fi fuel n, ∃ op, @knotWR (numB m.objects.size) mRt T fi (fueled (fuel + 4) (loopT lp (tableGR root X))) n none
       (sym (mangle (nameStr root))) #[] (startW m none) = .fail op := by
   have h0 := h
-  simp only [rcCheckT, rcCheckR, Bool.and_eq_true] at h0
-  exact (rcFrontS_big_of hT hM hN hR hK hX h0.1.1.2 hC hL hO hP hA hlh hst
+  simp only [rcCheckR, Bool.and_eq_true] at h0
+  exact (rcFrontS_big_of hT hM hN hR hK hX h0.1.2 hC hL hO hP hA hlh hst
     (worldsEndS hT hX h hC hG hrun hcost hst)).2
 
 open PureVeir.Proof.Mpn.X86 PureVeir.Proof.Mpn in
@@ -114,7 +112,7 @@ theorem rcFrontS_big_link {σ : Type} {Y : Machine σ} (Bd : Builds Y) (E : BitV
     (hk : ∀ n ∈ kernelNames, interpretSym M (sym n) = linkOracle Y Bd E (sym n))
     (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
     (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hL : loopChk lp (tableGR root X) = true) (hO : rcOutL alc on lp (tableGR root X) = true)
     (hP : rcParsedL M T alc on lp (tableGR root X) (arMod alc on (loopMod lp C)) = true)
     (hA : arCheckLN lp (tableGR root X) (X.Cs root) root = true) (hG : tagsRB X.dr = true) {n₀ k : Nat}
@@ -129,7 +127,7 @@ theorem rcFrontS_big_link {σ : Type} {Y : Machine σ} (Bd : Builds Y) (E : BitV
 /-- `rcFrontS_big_or` from the start of the module, with an arena of `n > 0` bytes. -/
 theorem rcFrontS_big_start (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
     (hK : KernelRuns (interpretSym M)) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hL : loopChk lp (tableGR root X) = true) (hO : rcOutL alc on lp (tableGR root X) = true)
     (hP : rcParsedL M T alc on lp (tableGR root X) (arMod alc on (loopMod lp C)) = true)
     (hA : arCheckLN lp (tableGR root X) (X.Cs root) root = true) (hG : tagsRB X.dr = true) {n₀ k : Nat}

@@ -86,7 +86,7 @@ theorem rcMainB_num_run_spec {call : CallOracle}
     · exact hl
 
 /-- `rcMainB_num_run_spec` for the knot of a checked program. -/
-theorem rcMainB_num_run (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntRep rt)
+theorem rcMainB_num_run [NoArr] (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntRep rt)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAttr}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)

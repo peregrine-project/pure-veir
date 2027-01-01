@@ -8,9 +8,10 @@ import all Veir.Interpreter.Memory
 # The runtime of VeIR functions as the runtime of the counted knot
 
 `binRt E` is the oracle `E` at the entry points `rtNames`, with a failure for a call on one pointer, except of
-`lean_nat_log2`. That is the only such call that a builtin of `natPrimsC` makes: the other entry points take two
-arguments or one machine word. `RtBelow.ind` asks that a call on one pointer returns a pointer (`Census`: an indirect
-call of the knot has one pointer argument). It holds for `lean_nat_log2`, and it is false for the entry points that
+a linked primitive of `natCalls`. These are the only such calls that a builtin of `natPrimsC` makes: the other entry
+points take two arguments or one machine word. `RtBelow.ind` asks that a call on one pointer returns a pointer
+(`Census`: an indirect call of the knot has one pointer argument). It holds for the linked primitives, whose results
+are objects (`bigTy_calls`), and it is false for the entry points that
 return a machine word (`lean_uint8_of_big_nat`, …).
 
 * `binRt_models`: `binRt` keeps `RtModels`.
@@ -26,13 +27,13 @@ open PureVeir.Proof.RcLink PureVeir.Proof.Mpn
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure PureVeir.Proof
 
 open Classical in
-/-- `E` at the entry points of the runtime, with a failure for a call on one pointer, except of `lean_nat_log2`. -/
+/-- `E` at the entry points of the runtime, with a failure for a call on one pointer, except of a linked primitive. -/
 noncomputable def binRt (E : CallOracle) : CallOracle := fun s a m =>
-  if s ∈ rtNames.map sym ∧ ((∀ v, a ≠ #[.addr v]) ∨ s = sym "lean_nat_log2") then E s a m else .fail none
+  if s ∈ rtNames.map sym ∧ ((∀ v, a ≠ #[.addr v]) ∨ s ∈ natCalls.map fun e => sym e.sym) then E s a m else .fail none
 
 theorem binRt_iff {E : CallOracle} {s : ByteArray} {a : Array RuntimeValue} {m : MemoryState}
     {r : MemoryState × Array RuntimeValue} :
-    binRt E s a m = .ok r ↔ (s ∈ rtNames.map sym ∧ ((∀ v, a ≠ #[.addr v]) ∨ s = sym "lean_nat_log2")) ∧
+    binRt E s a m = .ok r ↔ (s ∈ rtNames.map sym ∧ ((∀ v, a ≠ #[.addr v]) ∨ s ∈ natCalls.map fun e => sym e.sym)) ∧
       E s a m = .ok r := by
   unfold binRt
   split
@@ -56,10 +57,13 @@ theorem binRt_good {N : NatRep} {E : CallOracle} (h : RtGoodN N E) : RtGoodN N (
   ⟨fun s hs m p q a b h1 h2 h3 h4 r h' => h.two s hs m p q a b h1 h2 h3 h4 r (binRt_le E _ _ _ _ h'),
     fun m x h1 h2 r h' => h.word m x h1 h2 r (binRt_le E _ _ _ _ h'),
     fun m x y h1 r h' => h.ovf m x y h1 r (binRt_le E _ _ _ _ h'),
-    fun m p a h1 h2 r h' => h.log2 m p a h1 h2 r (binRt_le E _ _ _ _ h')⟩
+    fun e he m xs h1 h2 h3 r h' => h.calls e he m xs h1 h2 h3 r (binRt_le E _ _ _ _ h')⟩
 
 /-- The entry points have the result types of the emitter's declarations. -/
 theorem bigTy_ext : ∀ e ∈ rtExterns, bigTy (sym e.name) = some e.ret := by decide +kernel
+
+/-- The result of a linked primitive is an object. -/
+theorem bigTy_calls : ∀ e ∈ natCalls, bigTy (sym e.sym) = some .ptr := by decide +kernel
 
 /-- The counted knot with number objects as the VeIR runtime represents them, and the runtime `E`. -/
 @[reducible] noncomputable def limbMode (E : CallOracle) : NumMode := ⟨limbRep, True, binRt E⟩
@@ -131,8 +135,10 @@ theorem rtBelow_bin (hptr : ∃ pa : LLVM.PointerType, (T .ptr).val = .llvmPoint
     exact mask_conforms M T bigTy _ _ a m r.1 r.2 hty (hle _ _ _ _ h)
   · intro s v m r _ hv h
     obtain ⟨pa, hP⟩ := hptr
-    rcases (binRt_iff.mp h).1.2 with h1 | rfl
-    case inr => exact mask_conforms M T bigTy _ _ _ _ _ _ (by decide +kernel) (hle _ _ _ _ h)
+    rcases (binRt_iff.mp h).1.2 with h1 | h1
+    case inr =>
+      obtain ⟨e, he, rfl⟩ := List.mem_map.mp h1
+      exact mask_conforms M T bigTy _ _ _ _ _ _ (bigTy_calls e he) (hle _ _ _ _ h)
     generalize T .ptr = τ at hP hv
     obtain ⟨val, pf⟩ := τ
     simp only at hP; subst hP

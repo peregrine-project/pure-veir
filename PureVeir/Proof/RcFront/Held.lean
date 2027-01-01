@@ -82,7 +82,30 @@ theorem same_ws [NumM] {U₀ U : List CEnt} {D₀ D : List Nat} {M ms m₀ m : M
     have hjk : j < k := by simpa using hj
     rw [← hbyte (b + j) (by omega) (by omega)]
     exact h.2 j hj
-  rcases hce with c | c | ⟨kc, c, -⟩ <;> rcases hcg with c' | c' | ⟨kc', c', -⟩
+  have htag : ∀ {t t' : Nat}, BytesVal ms (e.a + 7) 1 t → BytesVal m (g.a + 7) 1 t' → t = t' := fun h h' =>
+    (hval h (by omega) (by omega)).byte_unique (ha ▸ h')
+  rcases hce with c | c | ⟨kc, c, -⟩ | ⟨-, c⟩ <;> rcases hcg with c' | c' | ⟨kc', c', -⟩ | ⟨-, c'⟩
+  rotate_left 12
+  · obtain ⟨t, ht, htv⟩ := c'.tag; obtain ⟨s, hs, hsv⟩ := c.tag; have := htag hsv htv; omega
+  · obtain ⟨s, hs, hsv⟩ := c.tag; have := htag hsv c'.tag; omega
+  · obtain ⟨s, hs, hsv⟩ := c.tag; have := htag hsv c'.tag; omega
+  · rcases c with c | c <;> rcases c' with c' | c'
+    rotate_left
+    · have := htag c.tag c'.tag; omega
+    · have := htag c.tag c'.tag; omega
+    · rw [c.ws, c'.ws]
+    -- two arrays: the size and the slots are the same
+    have hcs := c.size
+    have hc's := c'.size
+    have h1 := hval (BytesVal.of_scalarAt c.arr.2.2.2.1) (by omega) (by omega)
+    rw [ha] at h1
+    have h2 : WordAt m (g.a + 8) e.ws.length := c'.obj.scalarAt (by omega) (by omega) h1
+    have hl : e.ws.length = g.ws.length := PtrAt.unique h2 c'.arr.2.2.2.1
+    refine List.ext_getElem hl fun k h1 h2 => ?_
+    have hf := hval (BytesVal.of_scalarAt (c.fields k h1)) (by omega) (by omega)
+    rw [ha] at hf
+    have p1 : PtrAt m (g.a + 24 + 8 * k) e.ws[k] := c'.obj.scalarAt (by omega) (by omega) hf
+    exact p1.unique (c'.fields k h2)
   · have hl := (hval c.other (by omega) (by omega)).byte_unique (ha ▸ c'.other)
     have hcs := c.size
     refine List.ext_getElem hl fun k h1 h2 => ?_
@@ -99,6 +122,7 @@ theorem same_ws [NumM] {U₀ U : List CEnt} {D₀ D : List Nat} {M ms m₀ m : M
   · obtain ⟨t, ht, htv⟩ := c.tag
     have := (hval htv (by omega) (by omega)).byte_unique (ha ▸ c'.tag)
     omega
+  · obtain ⟨t, ht, htv⟩ := c.tag; obtain ⟨s, hs, hsv⟩ := c'.tag; have := htag htv hsv; omega
   · obtain ⟨t, ht, htv⟩ := c'.tag
     have := (hval c.tag (by omega) (by omega)).byte_unique (ha ▸ htv)
     omega
@@ -116,6 +140,7 @@ theorem same_ws [NumM] {U₀ U : List CEnt} {D₀ D : List Nat} {M ms m₀ m : M
     exact p1.unique p2
   · have := (hval c.tag (by omega) (by omega)).byte_unique (ha ▸ c'.tag)
     omega
+  · obtain ⟨s, hs, hsv⟩ := c'.tag; have := htag c.tag hsv; omega
   · obtain ⟨t, ht, htv⟩ := c'.tag
     have := (hval c.tag (by omega) (by omega)).byte_unique (ha ▸ htv)
     omega
@@ -133,6 +158,7 @@ theorem same_ws [NumM] {U₀ U : List CEnt} {D₀ D : List Nat} {M ms m₀ m : M
     have hd : d = d' := p1.unique p2
     have : j = j' := same_idx (x := d) hv hx (objAt_view hv₀ hoj) hx' (by omega) (by omega) (by omega) (by omega)
     rw [hw, hw', this]
+  · obtain ⟨s, hs, hsv⟩ := c'.tag; have := htag c.tag hsv; omega
 
 /-! ## The entry state of a function -/
 

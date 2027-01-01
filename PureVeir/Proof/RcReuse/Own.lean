@@ -11,9 +11,14 @@ import all Lean.Compiler.LCNF.Basic
 The check of the borrow-check development (`RcBorrow/Own.lean`) with two more parts of the state:
 
 * `W`: the token variables, with the number of fields of their cells. A reset adds one; a reuse or a
-  `dec` removes one; none is left at a `return` or a jump.
+  `dec` removes one; none is left at a `return`. The body of a join point may take token variables of the
+  code around it: its entry in the context lists them, and exactly these are left at a jump to it.
 * `Z`: the projections `(z, x, i)` from owned variables made since the last other instruction. A masked
   reset of `x` turns the variables of the fields in its mask into owned ones.
+
+The body of a join point starts with a credit of at most one unit (`min 1 (σ - δ)`), which every jump
+gives back: a body that returns a borrowed field needs one unit for its `inc`, and the projection that
+made the field, before the join point, has saved it.
 
 `sp f` tells whether `f` is a runtime function of reset or reuse. As in the borrow-check development the check knows nothing
 about the pass; it runs on the output.
@@ -24,7 +29,7 @@ about the pass; it runs on the output.
 namespace PureVeir.Proof.RcMain.Live.Reu
 
 open Lean Lean.Compiler.LCNF PureVeir.Impure PureVeir.Compiler
-open PureVeir.Proof.RcMain.Live.Bor (takeL takeL_sound rdB pfT stepO lbC initK JCtx ctxK)
+open PureVeir.Proof.RcMain.Live.Bor (takeL takeL_sound rdB pfT stepO lbC initK)
 
 variable {Cs Bs : List Name} {ar : Name → Nat} {Pg : IProg} {F : Name → List Bool} {Y : List FVarId}
 
@@ -150,19 +155,24 @@ inductive OSyn (Pg : IProg) (F : Name → List Bool) (Cs Bs : List Name) (sp : N
       (∀ (j k : Nat), (cs.alts[j]?.bind ctorTag?) = some k → k < 2 ^ w) →
       (∀ a ∈ cs.alts.toList, OSyn Pg F Cs Bs sp Y K Γ O V W [] σ δ a.getCode) →
       OSyn Pg F Cs Bs sp Y K Γ O V W Z σ δ (.cases cs)
-  | jp (K : JCtx) (Γ : TEnv) (O V own : List FVarId) (W : List (FVarId × Nat))
-      (Z : List (FVarId × FVarId × Nat)) (σ δ : Nat) (d : FunDecl .impure)
+  /-- A join point with the credit `c`: its body starts with `c` units of the budget, and every jump to
+      it gives them (`K` keeps `c` as the length of the second component). -/
+  | jp (K : JCtx) (Γ : TEnv) (O V own : List FVarId) (W Wj : List (FVarId × Nat))
+      (Z : List (FVarId × FVarId × Nat)) (σ δ c : Nat) (d : FunDecl .impure)
       (k : Code .impure) (ps : List RTy) :
       d.params.toList.mapM (fun p => rtyOf p.type) = .ok ps → (∀ t ∈ ps, t = .obj) →
       (jpParams d).Nodup → (∀ p ∈ jpParams d, Γ.find p = none) → Γ.find d.fvarId = none →
-      own.Nodup → (∀ z ∈ own, Γ.find z = some .obj) → (∀ y ∈ Y, y ∉ jpParams d) →
-      OSyn Pg F Cs Bs sp Y K (tParams Γ (jpParams d)) (jpParams d ++ own) [] [] [] 0 0 d.value →
-      OSyn Pg F Cs Bs sp Y ((d.fvarId, [], own) :: K) Γ O V W [] σ δ k →
+      own.Nodup → (∀ z ∈ own, Γ.find z = some .obj) → (∀ w ∈ Wj, Γ.find w.1 = some .obj) →
+      (∀ y ∈ Y, y ∉ jpParams d) →
+      OSyn Pg F Cs Bs sp Y K (tParams Γ (jpParams d)) (jpParams d ++ own) [] Wj [] c 0 d.value →
+      OSyn Pg F Cs Bs sp Y ((d.fvarId, List.replicate c true, own, Wj) :: K) Γ O V W [] σ δ k →
       OSyn Pg F Cs Bs sp Y K Γ O V W Z σ δ (.jp d k)
-  | jmp (K : JCtx) (Γ : TEnv) (O V : List FVarId) (Z : List (FVarId × FVarId × Nat)) (σ δ : Nat) (j : FVarId)
+  | jmp (K : JCtx) (Γ : TEnv) (O V : List FVarId) (W : List (FVarId × Nat))
+      (Z : List (FVarId × FVarId × Nat)) (σ δ : Nat) (j : FVarId)
       (args : Array (Arg .impure)) (xs : List FVarId) : args.toList = xs.map Arg.fvar →
-      (∀ x ∈ xs, Γ.find x = some .obj) → O.Perm (xs ++ (ctxK K).jpFV j) → δ ≤ σ + args.size →
-      OSyn Pg F Cs Bs sp Y K Γ O V [] Z σ δ (.jmp j args)
+      (∀ x ∈ xs, Γ.find x = some .obj) → O.Perm (xs ++ ownJ K j) →
+      (crJ K j).length + δ ≤ σ + args.size → W.Perm (tokJ K j) →
+      OSyn Pg F Cs Bs sp Y K Γ O V W Z σ δ (.jmp j args)
 
 /-! ## The check as a computation -/
 
@@ -262,18 +272,20 @@ def ownB (Pg : IProg) (F : Name → List Bool) (Cs Bs : List Name) (sp : Name �
     cs.alts.attach.toList.all fun ⟨a, _⟩ => ownB Pg F Cs Bs sp Y K Γ O V W [] σ δ a.getCode
   | K, Γ, O, V, W, _, σ, δ, .jp d k =>
     let own := O.filter fun x => (RC.fv (ctxK K).jpFV d.value).contains x && !(jpParams d).contains x
+    let Wj := W.filter fun w => (RC.fv (ctxK K).jpFV d.value).contains w.1 && !(jpParams d).contains w.1
     (match d.params.toList.mapM (fun p => rtyOf p.type) with
       | .ok ps => ps.all (fun t => decide (t = .obj))
       | .error _ => false) &&
     nodupB (jpParams d) && (jpParams d).all (fun p => decide (Γ.find p = none)) &&
     decide (Γ.find d.fvarId = none) && nodupB own && own.all (fun z => decide (Γ.find z = some .obj)) &&
-    Y.all (fun y => !(jpParams d).contains y) &&
-    ownB Pg F Cs Bs sp Y K (tParams Γ (jpParams d)) (jpParams d ++ own) [] [] [] 0 0 d.value &&
-    ownB Pg F Cs Bs sp Y ((d.fvarId, [], own) :: K) Γ O V W [] σ δ k
+    Wj.all (fun w => decide (Γ.find w.1 = some .obj)) && Y.all (fun y => !(jpParams d).contains y) &&
+    ownB Pg F Cs Bs sp Y K (tParams Γ (jpParams d)) (jpParams d ++ own) [] Wj [] (min 1 (σ - δ)) 0 d.value &&
+    ownB Pg F Cs Bs sp Y ((d.fvarId, List.replicate (min 1 (σ - δ)) true, own, Wj) :: K) Γ O V W [] σ δ k
   | K, Γ, O, _, W, _, σ, δ, .jmp j args =>
     match argsF args.toList with
     | some xs => xs.all (fun x => decide (Γ.find x = some .obj)) &&
-        takeL (xs ++ (ctxK K).jpFV j) O == some [] && decide (δ ≤ σ + args.size) && decide (W = [])
+        takeL (xs ++ ownJ K j) O == some [] &&
+        decide ((crJ K j).length + δ ≤ σ + args.size) && W.isPerm (tokJ K j)
     | none => false
   | _, _, _, _, _, _, _, _, _ => false
 termination_by _ _ _ _ _ _ _ _ c => sizeOf c
@@ -451,11 +463,12 @@ theorem ownB_sound : ∀ (K : JCtx) (Γ : TEnv) (O V : List FVarId) (W : List (F
   | K, Γ, O, V, W, Z, σ, δ, .jp d k, h => by
     rw [ownB] at h
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, hWj⟩, h7⟩, h8⟩, h9⟩ := h
     split at h1
     · rename_i ps hps
-      exact .jp K Γ O V _ W Z σ δ d k ps hps (by simpa using h1) (nodupB_sound h2) (by simpa using h3) h4
-        (nodupB_sound h5) (all_find h6) (by simpa using h7) (ownB_sound _ _ _ _ _ _ _ _ d.value h8)
+      exact .jp K Γ O V _ W _ Z σ δ _ d k ps hps (by simpa using h1) (nodupB_sound h2) (by simpa using h3) h4
+        (nodupB_sound h5) (all_find h6)
+        (fun w hw => of_decide_eq_true (List.all_eq_true.1 hWj w hw)) (by simpa using h7) (ownB_sound _ _ _ _ _ _ _ _ d.value h8)
         (ownB_sound _ _ _ _ _ _ _ _ k h9)
     · cases h1
   | K, Γ, O, V, W, Z, σ, δ, .jmp j args, h => by
@@ -463,8 +476,9 @@ theorem ownB_sound : ∀ (K : JCtx) (Γ : TEnv) (O V : List FVarId) (W : List (F
     split at h
     · rename_i xs hxs
       simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-      obtain ⟨⟨⟨h1, h2⟩, h3⟩, rfl⟩ := h
-      exact .jmp K Γ O V Z σ δ j args xs (argsF_sound hxs) (all_find h1) (by simpa using takeL_sound h2) h3
+      obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+      exact .jmp K Γ O V W Z σ δ j args xs (argsF_sound hxs) (all_find h1) (by simpa using takeL_sound h2) h3
+        (List.isPerm_iff.1 h4)
     · cases h
   | _, _, _, _, _, _, _, _, .unreach _, h => by simp [ownB] at h
   | _, _, _, _, _, _, _, _, .uset .., h => by simp [ownB] at h

@@ -99,7 +99,7 @@ theorem tab_look {ds : List (Decl .impure)} {t : List (ByteArray × MFunc)} (h :
 /-- **`CallSpecCB` for every declaration of a checked program, at every level of the knot of a world**, over a table
     `t` with the names of the program, its declarations and its builtins. What the application of closures does over the
     table is the hypothesis `hap`. -/
-theorem callSpecCB_of_tab (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntRep rt)
+theorem callSpecCB_of_tab [NoArr] (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntRep rt)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAttr}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
@@ -252,7 +252,7 @@ theorem callSpecCB_of_tab (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cn
       (fun fn hfn => hlook _ _ (by have := htB f hf; rwa [hfn] at this)) (hnm _ (mB f hf)).1 (aB f hf) hs n
 
 /-- **`CallSpecCB` for every declaration of a checked program, at every level of the knot of a world.** -/
-theorem callSpecCB_of_check (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntRep rt)
+theorem callSpecCB_of_check [NoArr] (ho : NumM.old = false) (hal : NumM.al) (hC : RtCnt cntRep rt)
     (hFB : FreeBigOK (rt (sym "pg_free_big"))) {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAttr}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)

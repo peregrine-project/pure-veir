@@ -94,7 +94,7 @@ theorem NewRes.popFrame {R : RtCtx} {Lf : List Nat} {w : IVal} {p : Nat}
     RObj_mono_ext (extends_popFrame _ _) _ _ h3, h4.frame (DFrame.popFrame [] _ _) (by simp) (by simp), h5, h6,
     h7.ext h1 (fun e he => ⟨_, h4.obj e he⟩) (extends_popFrame _ _), h8⟩
 
-variable {R : RtCtx} [NoKinds R] [CntR R] {ci : CtorInfo} {vs : List IVal} {ys : List Pointer}
+variable {R : RtCtx} [KindsK R] [CntR R] {ci : CtorInfo} {vs : List IVal} {ys : List Pointer}
   {m₁ m₂ : MemoryState}
 
 /-- **The stores of a reuse in place.** -/
@@ -108,7 +108,8 @@ theorem fill_step (hv : CountViewD (U.map CEnt.a) D m₀ m) (hinv : HeapInv m₀
     (hrel : ∀ k (h1 : k < vs.length) (h2 : k < ys.length), RObj R m₀ vs[k] ys[k].address.toNat)
     (hs1 : m.llvmStore (ptrAt g.a)
       (.int 64 (.val (BitVec.ofNat 64 (RC.initWord ci.cidx ys.length (ctorBytes ys.length 0 0))))) = .ok m₁)
-    (hs2 : storeWords m₁ (g.a + 8) ys = .ok m₂) (hpos : 0 < ci.size) :
+    (hs2 : storeWords m₁ (g.a + 8) ys = .ok m₂) (hpos : 0 < ci.size)
+    (hpl : CtorPlain R ci := by exact NoKinds.plain _) :
     NewRes R K G (ys.map (·.address.toNat)) Tk m₀ (.ctor ci vs []) g.a m₂ := by
   obtain ⟨o, hoi, hl, hf, hob, hos, holt⟩ := hc.obj
   have hlt : g.a + 8 + 8 * ys.length < 2 ^ 64 := by omega
@@ -136,7 +137,7 @@ theorem fill_step (hv : CountViewD (U.map CEnt.a) D m₀ m) (hinv : HeapInv m₀
       (fun e he _ => List.mem_cons_of_mem _ he) ho' hgl' hout'
   refine ⟨by omega, _, m₀', D, _, by rw [reuseU_map_a]; exact hv', ?_, ?_, hch, hcl', htot, hkeep, fun _ h => h⟩
   · unfold HeapInv GlobalsInRange at hinv ⊢; rw [ho', hgl']; exact hinv
-  · rw [RObj_ctorN]
+  · rw [RObj_ctor (hpl _ _)]
     refine .inr ⟨by rw [← hn]; exact hhd, ?_, by rw [hvl, hn], ?_, fun key v hk => by simp at hk,
       ctorHasFields_of_pos hpos⟩
     · obtain ⟨o', hoi', hl', hf', hob', hos', holt'⟩ := Live.Bor.objAt_view hv hc.obj
@@ -152,7 +153,7 @@ theorem fill_step (hv : CountViewD (U.map CEnt.a) D m₀ m) (hinv : HeapInv m₀
         rw [show g.a + (8 + 8 * 0) + 8 * k = g.a + 8 + 8 * k by omega]
         exact hfl k hk'
       refine ⟨ys[k].address.toNat, hpk, ?_⟩
-      refine RObj_keep hv h.toCHeapX hcl (fun a ha => ?_) hkeep vs[k] _
+      refine RObj_keepK hv h.toCHeapX hcl (fun a ha => ?_) hkeep vs[k] _
         ((SVals_iff vs).mp hrc _ (List.getElem_mem hk))
         (.root _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr
           ⟨_, List.getElem_mem hk', rfl⟩)))) (hrel k hk hk')
@@ -160,7 +161,7 @@ theorem fill_step (hv : CountViewD (U.map CEnt.a) D m₀ m) (hinv : HeapInv m₀
       · exact hcl a (List.mem_append_left _ ha)
       · exact .inr ha
 
-omit [CntR R] in
+omit [KindsK R] [CntR R] in
 /-- **A new object** with the fields `ys`. -/
 theorem fresh_step {P : Pointer} {m₃ : MemoryState} (hv : CountViewD (U.map CEnt.a) D m₀ m)
     (hinv : HeapInv m₀) (h : CHeap K U m G (ys.map (·.address.toNat) ++ Tk))
@@ -170,12 +171,13 @@ theorem fresh_step {P : Pointer} {m₃ : MemoryState} (hv : CountViewD (U.map CE
     (ha : m.alloc (UInt64.ofNat (ctorBytes ys.length 0 0)) none = .ok (m₁, P))
     (h1 : m₁.llvmStore (ptrAt P.address.toNat)
       (.int 64 (.val (BitVec.ofNat 64 (RC.initWord ci.cidx ys.length (ctorBytes ys.length 0 0))))) = .ok m₂)
-    (h2 : storeWords m₂ (P.address.toNat + 8) ys = .ok m₃) (hpos : 0 < ci.size) :
+    (h2 : storeWords m₂ (P.address.toNat + 8) ys = .ok m₃) (hpos : 0 < ci.size)
+    (hpl : CtorPlain R ci := by exact NoKinds.plain _) :
     NewRes R K G (ys.map (·.address.toNat)) Tk m₀ (.ctor ci vs []) P.address.toNat m₃ := by
   obtain ⟨hN, hc'⟩ := freshInit_facts ha hci (by omega) h1 h2
   obtain ⟨hch, hcl', htot⟩ := h.alloc hcl hN rfl hc' fun _ => (alloc_ok ha).2.2.2.1
   obtain ⟨m₀', hv', hext', hinv', hrv⟩ := fresh_view hv hinv hci (by omega) (by omega) hus hss
-    (by omega) hrel ha h1 h2 hpos
+    (by omega) hrel ha h1 h2 hpos hpl
   exact ⟨P.address.toNat_lt, _, m₀', D.filter (· < m₀.objects.size), _, by simpa using hv', hinv', hrv, hch,
     hcl', htot, ((Keep.refl G _ m₀).ext hv (fun e he => ⟨_, h.obj e he⟩) hext').mono
       fun e he => List.mem_cons_of_mem _ he, fun _ h => h⟩
@@ -190,7 +192,7 @@ theorem keepPad {w : W} {G : List CEnt} {T : List Nat} (h : HeapInv m₀) : Keep
     exact ⟨fun _ _ h1 _ => padMem_get_of h1, (extendsPad h).globalAt, rfl, fun _ h _ => h,
       fun _ _ _ _ _ _ _ _ _ _ _ => rfl⟩
 
-omit [NoKinds R] [CntR R] in
+omit [KindsK R] [CntR R] in
 /-- The result of a reuse in the memory of a world is one for the memory before the gap. -/
 theorem newResPad {w' : W} {Lf : List Nat} {w : IVal} {p : Nat}
     (hi : HeapInv m₀) (h : NewRes R K G Lf Tk (padO w' m₀) w p m') : NewRes R K G Lf Tk m₀ w p m' := by

@@ -28,12 +28,15 @@ namespace PureVeir.Proof.RcRlink
 open Lean Lean.Compiler.LCNF PureVeir.Impure PureVeir.Compiler PureVeir.Proof.RcMain
 open PureVeir.Proof.RcMain.Live.Bor PureVeir.Proof.RcMain.Live.Reu PureVeir.Proof.Ren PureVeir.Proof.RcBlink
 
-/-- A kind of the emitter with reset and reuse. -/
+/-- A kind of the emitter with reset and reuse. `rrd` as a `Bool` has tokens across join points (`RMode`). -/
 structure Kd where
   mask : Bool
-  rrd : Bool
+  rrd : RCB.RMode
   projB : Bool
   deriving DecidableEq, Repr
+
+/-- The kind `K` with the old rule: no tokens across join points. -/
+def Kd.noJp (K : Kd) : Kd := { K with rrd := { K.rrd with jp := false } }
 
 /-- Masked resets. -/
 def Kd.br : Kd := ⟨true, false, true⟩
@@ -60,7 +63,7 @@ def passR (P : IProg) (root : Name) (K : Kd) : IProg × List (Nat × Option Nat)
   let S := RCB.inferBorrow r1.1 ([root] ++ keep) K.projB
   let P2 := RCB.rcProgB r1.1 S true K.projB
   let r3 := if K.mask && !K.rrd then RCB.rmProg P2 (RCB.reach r1.1 ([root] ++ keep)) else (P2, [])
-  (r3.1, r1.2, r3.2)
+  (RCB.tailProg r3.1, r1.2, r3.2)
 
 /-- The emitted functions of reset and reuse. -/
 def skL (rrd : Bool) (sh : List (Nat × Option Nat)) (ms : List (Nat × Nat)) : List Sk :=
@@ -114,11 +117,12 @@ def cntOf (e : FVarId) (root : Name) (ds : List (Decl .impure)) (K : Kd) : Cnt :
     declarations that `root` reaches, after `subD e`. -/
 def emitR (e : FVarId) (root : Name) (ds : List (Decl .impure)) (K : Kd) : Except CompileError Compiled :=
   compileProgRCBR (progC (dsOf e (reachD root ds) ds)) [root] true false false K.projB K.mask false K.rrd
+    (tail := true)
 
 /-! ## The names of the declarations of the passes -/
 
 theorem rrProg_name {P : IProg} (hP : ∀ f d, P.decl? f = some d → d.name = f) {roots : List Name}
-    {chk rrd : Bool} : ∀ f d, (RCB.rrProg P roots chk rrd).1.decl? f = some d → d.name = f := by
+    {chk : Bool} {rrd : RCB.RMode} : ∀ f d, (RCB.rrProg P roots chk rrd).1.decl? f = some d → d.name = f := by
   intro f d h
   unfold RCB.rrProg at h
   dsimp only at h
@@ -151,6 +155,14 @@ theorem rmProg_name {P : IProg} (hP : ∀ f d, P.decl? f = some d → d.name = f
     · exact this
   · simpa using List.find?_some h
 
+theorem tailProg_name {P : IProg} (hP : ∀ f d, P.decl? f = some d → d.name = f) :
+    ∀ f d, (RCB.tailProg P).decl? f = some d → d.name = f := by
+  intro f d h
+  obtain ⟨d0, h0, rfl⟩ := Option.map_eq_some_iff.1 h
+  have := hP f d0 h0
+  unfold RCB.markTailD
+  split <;> exact this
+
 theorem passR_name {ds : List (Decl .impure)} {root : Name} {K : Kd} :
     ∀ f d, (passR (progC ds) root K).1.decl? f = some d → d.name = f := by
   have h1 : ∀ f d, (RCB.rrProg (progC ds) [root] false K.rrd).1.decl? f = some d → d.name = f :=
@@ -163,6 +175,7 @@ theorem passR_name {ds : List (Decl .impure)} {root : Name} {K : Kd} :
     rw [(rcDeclB_params _ _ _).2.2]; exact h1 f d0 h0
   unfold passR
   dsimp only
+  apply tailProg_name
   split
   · exact rmProg_name (h2 _)
   · exact h2 _
@@ -209,12 +222,12 @@ theorem forIn_acc {ε α β : Type} {g : α → β} : ∀ (l : List α) (acc : L
 /-- **What a successful run of the emitter gives**, with the companions that the result lists. -/
 theorem compileProgRCBR_runC {P : IProg} {root : Name} {K : Kd} {C : Compiled}
     (hm : ∀ q ∈ (passR P root K).2.2, q.2 ≠ 0)
-    (h : compileProgRCBR P [root] true false false K.projB K.mask false K.rrd = .ok C) :
+    (h : compileProgRCBR P [root] true false false K.projB K.mask false K.rrd (tail := true) = .ok C) :
     ∃ (C0 : Compiled) (mine : List MFunc), compileProg (passR P root K).1 [root] false = .ok C0 ∧
       (∀ g, g ∈ mine ↔ ∃ s ∈ skL K.rrd (passR P root K).2.1 (passR P root K).2.2, g = skFn s) ∧
       C.module.funcs = (C0.module.funcs.map (repF mine) ++
         [incFnLit, decFnNLit, freeExtern, freeBigExtern]).map inlineDec ∧ C.clos = C0.clos := by
-  obtain ⟨mask, rrd, projB⟩ := K
+  obtain ⟨mask, ⟨rrd, jp⟩, projB⟩ := K
   have hk : ∀ (f : Nat × Option Nat → Name) (l : List (Nat × Option Nat)), (∀ q, f q = shNm q) →
       l.map f = l.map shNm := fun f l hf => by rw [funext hf]
   unfold compileProgRCBR at h
@@ -232,8 +245,8 @@ theorem compileProgRCBR_runC {P : IProg} {root : Name} {K : Kd} {C : Compiled}
       cases ha
       rw [incFn_eq, decFnN_eq] at h
       cases h
-      refine ⟨C0, ((passR P root ⟨mask, rrd, projB⟩).2.2.map fun q => skFn (.reset q.1 q.2)).reverse ++
-        (((passR P root ⟨mask, rrd, projB⟩).2.1.map fun q => skFn (shSk rrd q)).reverse ++ []), h0,
+      refine ⟨C0, ((passR P root ⟨mask, ⟨rrd, jp⟩, projB⟩).2.2.map fun q => skFn (.reset q.1 q.2)).reverse ++
+        (((passR P root ⟨mask, ⟨rrd, jp⟩, projB⟩).2.1.map fun q => skFn (shSk rrd q)).reverse ++ []), h0,
         fun g => ?_, by simp only [Bool.false_eq_true, ite_false, List.append_nil]; rfl, rfl⟩
       simp only [skL, List.mem_append, List.mem_reverse, List.mem_map, List.append_nil]
       constructor
@@ -258,7 +271,7 @@ theorem compileProgRCBR_runC {P : IProg} {root : Name} {K : Kd} {C : Compiled}
 /-- **What a successful run of the emitter gives.** -/
 theorem compileProgRCBR_run {P : IProg} {root : Name} {K : Kd} {C : Compiled}
     (hm : ∀ q ∈ (passR P root K).2.2, q.2 ≠ 0)
-    (h : compileProgRCBR P [root] true false false K.projB K.mask false K.rrd = .ok C) :
+    (h : compileProgRCBR P [root] true false false K.projB K.mask false K.rrd (tail := true) = .ok C) :
     ∃ (C0 : Compiled) (mine : List MFunc), compileProg (passR P root K).1 [root] false = .ok C0 ∧
       (∀ g, g ∈ mine ↔ ∃ s ∈ skL K.rrd (passR P root K).2.1 (passR P root K).2.2, g = skFn s) ∧
       C.module.funcs = (C0.module.funcs.map (repF mine) ++

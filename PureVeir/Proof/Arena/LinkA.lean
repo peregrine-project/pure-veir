@@ -9,7 +9,8 @@ import all Veir.Interpreter.Memory
 
 `knotRCN_below` (the borrow-link development) is about a module whose `pg_alloc` and `pg_free` are `pgAlloc` and
 `pgFreeModel`. `ArHandlers M T`: they are the functions of the arena, `raAlloc T slowFail` and `raFree T`.
-`knotAN_below`, `knotAN_le_interp`: the same link for `knotAN`, with the multiplication of the module
+`knotGN_below`: the same link for the knot of the arena with any multiplication `mu` whose results are those of the module.
+`knotAN_below`, `knotAN_le_interp`: the link for `knotAN`, with the multiplication of the module
 (`ovfOf M`) under the check `arMul`.
 -/
 
@@ -106,81 +107,40 @@ theorem raAlloc_conf (hT : TOK T) {a : Array RuntimeValue} {m : MemoryState}
     · cases h
   · cases h
 
-/-! ## The iterates and the limit -/
+/-! ## The knot -/
 
 variable {vctx : WfIRContext OpCode} {M : ModuleEnv vctx} {fns : List (ByteArray × Nat × MFunc)}
 
-theorem rcGN_below (hT : TOK T) (hM : ArHandlers M T)
-    (hinc : FuncShapedC M T (tyFor fns incFnLit) incFnLit)
-    (hdec : FuncShapedC M T (tyFor fns decFnNLit) decFnNLit) {fi : Nat} {E c : CallOracle}
-    (hE : BelowE M T fns E) (hc : Below M T fns c) (hb : BigFail c) :
-    Below M T fns (rcGN (raAlloc T slowFail) (raFree T) T fi E c) := by
-  have key : ∀ s x a m r, sgRt s = some x → RtArgs T x.1 a →
-      rcGN (raAlloc T slowFail) (raFree T) T fi E c s a m = .ok r →
-      interpretSym M s a m = .ok r ∧ RsConform T .ptr r.2 := by
-    intro s x a m r hs ha h
-    unfold sgRt at hs
-    simp only [rcGN, rcG] at h
-    split at hs
-    · rename_i h1; cases hs
-      have h2 : s ≠ sym "pg_dec" := by rw [h1]; exact sym_ne (by decide)
-      rw [ite_eq_right h2, ite_eq_right h2, ite_eq_left h1] at h; rw [h1]
-      exact run_below hT hc (inc_typed fns) hinc (ha.one (runFuncCFG_size (inc_typed fns) h)) h
-    · rename_i h1
-      split at hs
-      · rename_i h2; cases hs
-        rw [ite_eq_left h2] at h; rw [h2]
-        exact decN_below hT hc hb hdec (ha.one (runFuncCFG_size (decN_typed fun _ => false) h)) h
-      · rename_i h2
-        rw [ite_eq_right h2, ite_eq_right h2, ite_eq_right h1] at h
-        split at hs
-        · rename_i h3; cases hs
-          rw [ite_eq_left h3] at h; rw [h3, hM.free]
-          exact ⟨h, raFree_conf hT h⟩
-        · rename_i h3
-          rw [ite_eq_right h3] at h
-          split at hs
-          · rename_i h4; cases hs
-            rw [ite_eq_left h4] at h; rw [h4, hM.alloc]
-            exact ⟨h, raAlloc_conf hT h⟩
-          · cases hs
-  have other : ∀ s a m, sgRt s = none → rcGN (raAlloc T slowFail) (raFree T) T fi E c s a m = E s a m := by
-    intro s a m hs
-    obtain ⟨h1, h2, h3, h4⟩ := sgRt_none hs
+/-- The runtime part of the arena's knot runs what `DecStep` asks. -/
+theorem rcGN_step (hT : TOK T) (hM : ArHandlers M T) (fi : Nat) (E : CallOracle) :
+    DecStep M T E (rcGN (raAlloc T slowFail) (raFree T) T fi E) fi := by
+  have h1 : sym "pg_inc" ≠ sym "pg_dec" := sym_ne (by decide)
+  have h2 : sym "pg_free" ≠ sym "pg_dec" := sym_ne (by decide)
+  have h3 : sym "pg_free" ≠ sym "pg_inc" := sym_ne (by decide)
+  have h4 : sym "pg_alloc" ≠ sym "pg_dec" := sym_ne (by decide)
+  have h5 : sym "pg_alloc" ≠ sym "pg_inc" := sym_ne (by decide)
+  have h6 : sym "pg_alloc" ≠ sym "pg_free" := sym_ne (by decide)
+  refine ⟨rcGN_mono, fun c a m => ?_, fun c a m => ?_, fun c a m r h => ?_, fun c a m r h => ?_, fun c s a m hs => ?_⟩
+  · simp only [rcGN, ite_true]; rfl
+  · simp only [rcGN, rcG, h1, ite_true, ite_false]
+  · simp only [rcGN, rcG, h2, h3, ite_true, ite_false] at h
+    exact ⟨⟨by rw [hM.free]; exact h, raFree_conf hT h⟩, raFree_nla h⟩
+  · simp only [rcGN, rcG, h4, h5, h6, ite_true, ite_false] at h
+    exact ⟨⟨by rw [hM.alloc]; exact h, raAlloc_conf hT h⟩, raAlloc_nla h⟩
+  · obtain ⟨h1, h2, h3, h4⟩ := sgRt_none hs
     simp [rcGN, rcG, h1, h2, h3, h4]
-  refine ⟨fun s ps rt a m r hs ha h => ?_, fun _ s v m r hv h => ?_, fun _ s a m r h3 ha h => ?_⟩
-  · cases hrt : sgRt s with
-    | some x =>
-      have hs' : sgRC fns s = some (ps, rt) := hs
-      rw [sgRC_of_rt hrt] at hs'
-      cases hs'
-      have := key s _ a m r hrt (.inl ha) h
-      rwa [sgRt_ret hrt]
-    | none => rw [other s a m hrt] at h; exact hE.dir s ps rt a m r hrt hs ha h
-  · cases hrt : sgRt s with
-    | some x => exact key s x _ m r hrt (.inr (.inl ⟨v, hv, rfl⟩)) h
-    | none => rw [other s _ m hrt] at h; exact hE.ind s v m r hrt hv h
-  · cases hrt : sgRt s with
-    | some x => exact key s x _ m r hrt (.inr (.inr (ptrN_three h3))) h
-    | none => rw [other s _ m hrt] at h; exact hE.ind3 s a m r hrt h3 ha h
 
-theorem limGN_below (hT : TOK T) (hM : ArHandlers M T)
-    (hinc : FuncShapedC M T (tyFor fns incFnLit) incFnLit)
-    (hdec : FuncShapedC M T (tyFor fns decFnNLit) decFnNLit) {fi : Nat} {E : CallOracle}
-    (hE : BelowE M T fns E) (hb : BigFail E) :
-    Below M T fns (limF (rcGN (raAlloc T slowFail) (raFree T) T fi E)) := by
-  have hch : ∀ n, Below M T fns (chainF (rcGN (raAlloc T slowFail) (raFree T) T fi E) n) ∧
-      BigFail (chainF (rcGN (raAlloc T slowFail) (raFree T) T fi E) n) := by
-    intro n
-    induction n with
-    | zero => exact ⟨⟨fun _ _ _ _ _ _ _ _ h => by simp [chainF] at h,
-        fun _ _ _ _ _ _ h => by simp [chainF] at h, fun _ _ _ _ _ _ _ h => by simp [chainF] at h⟩,
-        fun _ _ => ⟨none, rfl⟩⟩
-    | succ n ih => exact ⟨rcGN_below hT hM hinc hdec hE ih.1 ih.2, rcGN_big hb _⟩
-  refine ⟨fun s ps rt a m r hs ha h => ?_, fun hci s v m r hv h => ?_, fun hci s a m r h3 ha h => ?_⟩
-  · obtain ⟨n, hn⟩ := limF_ok h; exact (hch n).1.dir s ps rt a m r hs ha hn
-  · obtain ⟨n, hn⟩ := limF_ok h; exact (hch n).1.ind hci s v m r hv hn
-  · obtain ⟨n, hk⟩ := limF_ok h; exact (hch n).1.ind3 hci s a m r h3 ha hk
+/-- **The knot of the arena with the multiplication `mu` is below VeIR's interpreter**, at every level, for every typed
+    table, on the memories with `NLA`, and it keeps `NLA`. The results of `mu` are results of the module. -/
+theorem knotGN_below (hT : TOK T) (hM : ArHandlers M T) {mu : AllocFn}
+    (hb : ∀ a m r, mu a m = .ok r →
+      interpretSym M ovfSym a m = .ok r ∧ a.size = 2 ∧ ∃ p : Pointer, r.2 = #[.addr (.val p)])
+    (hn : ∀ a m r, mu a m = .ok r → NLA m → NLA r.1 ∧ r.1.depth = m.depth) (hty : typedRC fns = true)
+    (hsh : RcShapedN M T fns) (fi n : Nat) :
+    Below M T fns (nlaO (knotGN (raAlloc T slowFail) (raFree T) mu (fun _ g => g) T fi fns n)) ∧
+      OracleNLA (knotGN (raAlloc T slowFail) (raFree T) mu (fun _ g => g) T fi fns n) :=
+  knot_belowN (rcGN_step hT hM fi) hT (rt := mulRt mu) (mulRt_below hT hb) (mulRt_nla hn) hty hsh rfl
+    (fun n => ⟨_, rfl, fun s a m => rfl⟩) n
 
 /-- A returning run of `arMul` has two arguments and returns a pointer. -/
 theorem arMul_ok [OvfRt] {a : Array RuntimeValue} {m : MemoryState} {r : MemoryState × Array RuntimeValue}
@@ -188,105 +148,23 @@ theorem arMul_ok [OvfRt] {a : Array RuntimeValue} {m : MemoryState} {r : MemoryS
   obtain ⟨x, y, rfl, -, hr⟩ := (arMul_iff.mp h).2.res
   exact ⟨rfl, _, hr⟩
 
-/-- The arena's answer to `lean_nat_overflow_mul` is the run of the module's function. -/
-theorem arMul_below (hT : TOK T) {ps : List MTy} {rt : MTy} (hrt : sgRt ovfSym = none)
-    (hq : fns.find? (fun q => q.1 == ovfSym) = none) (hs : sgRC fns ovfSym = some (ps, rt))
-    {a : Array RuntimeValue} {m : MemoryState} {r : MemoryState × Array RuntimeValue}
-    (h : @arMul (ovfOf M) a m = .ok r) : interpretSym M ovfSym a m = .ok r ∧ RsConform T rt r.2 := by
-  have hrt' : rt = .ptr := by
-    simp only [sgRC, hrt, hq] at hs
-    exact ovfMul_ret hs
-  obtain ⟨-, p, hp⟩ := @arMul_ok (ovfOf M) _ _ _ h
-  refine ⟨@arMul_le (ovfOf M) _ _ _ h, ?_⟩
-  rw [hp, hrt']
-  exact rs_addr hT _
-
-/-- **The arena's knot is below VeIR's interpreter**, at every level, for every typed table without the
-    symbol `pg_free_big`. -/
+/-- **The arena's knot is below VeIR's interpreter**, at every level, for every typed table, on the memories with `NLA`,
+    and it keeps `NLA`. -/
 theorem knotAN_below (hT : TOK T) (hM : ArHandlers M T) (hty : typedRC fns = true)
-    (hsh : RcShapedN M T fns) (hno : NoBig fns) (fi : Nat) :
-    ∀ n, Below M T fns (@knotAN (ovfOf M) T fi fns n) := by
+    (hsh : RcShapedN M T fns) (fi n : Nat) :
+    Below M T fns (nlaO (@knotAN (ovfOf M) T fi fns n)) ∧ OracleNLA (@knotAN (ovfOf M) T fi fns n) := by
   letI : OvfRt := ovfOf M
-  obtain ⟨hinc, hdec, hfn⟩ := hsh
-  intro n
-  induction n with
-  | zero =>
-    exact limGN_below hT hM hinc hdec
-      ⟨fun _ _ _ _ _ _ _ _ _ h => by simp at h, fun _ _ _ _ _ _ h => by simp at h,
-        fun _ _ _ _ _ _ _ h => by simp at h⟩ fun _ _ => ⟨none, rfl⟩
-  | succ n ih =>
-    have step : ∀ q ∈ fns, ∀ a m r, ConfL T q.2.2.params a.toList →
-        runFuncCFG T (knotAN T fi fns n) q.2.1 q.2.2 a m = .ok r →
-        interpretSym M q.1 a m = .ok r ∧ RsConform T q.2.2.ret r.2 := by
-      intro q hq a m r ha h
-      have h1 := List.all_eq_true.1 hty q hq
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
-      rw [← h1.1.2]
-      exact run_below hT ih h1.1.1 (hfn q hq) ha h
-    refine limGN_below hT hM hinc hdec
-      ⟨fun s ps rt a m r hrt hs ha h => ?_, fun s v m r hrt hv h => ?_,
-        fun s a m r hrt h3 ha h => ?_⟩ fun a m => ?_
-    · unfold tabE at h
-      split at h
-      · rename_i q hq
-        obtain ⟨hmem, hk⟩ := find?_some_mem hq
-        simp only [beq_iff_eq] at hk
-        simp only [sgRC, hrt, hq, Option.some.injEq, Prod.mk.injEq] at hs
-        obtain ⟨rfl, rfl⟩ := hs
-        rw [← hk]; exact step q hmem a m r ha h
-      · rename_i hq
-        split at h
-        · rename_i hm
-          subst hm
-          exact arMul_below hT hrt hq hs h
-        · cases h
-    · unfold tabE at h
-      split at h
-      · rename_i q hq
-        obtain ⟨hmem, hk⟩ := find?_some_mem hq
-        simp only [beq_iff_eq] at hk
-        have h1 := List.all_eq_true.1 hty q hmem
-        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at h1
-        have hsz : 1 = q.2.2.params.length := by simpa using runFuncCFG_size h1.1.1 h
-        rcases h1.2 with h2 | ⟨h2, h3⟩
-        · exact absurd hsz.symm h2
-        · rw [← hk, ← h3]
-          exact step q hmem _ m r (by rw [h2]; exact ⟨hv, trivial⟩) h
-      · split at h
-        · have h2 := (arMul_ok h).1
-          simp at h2
-        · cases h
-    · unfold tabE at h
-      split at h
-      · rename_i q hq
-        obtain ⟨hmem, hk⟩ := find?_some_mem hq
-        simp only [beq_iff_eq] at hk
-        have h1 := List.all_eq_true.1 hty q hmem
-        simp only [Bool.and_eq_true] at h1
-        obtain ⟨h4, h5⟩ := ptrN_sound hmem h3 (runFuncCFG_size h1.1.1 h) ha
-        rw [← hk, ← h5]
-        exact step q hmem _ m r h4 h
-      · split at h
-        · have h2 := (arMul_ok h).1
-          have := ptrN_three h3
-          omega
-        · cases h
-    · have h : fns.find? (fun q => q.1 == sym "pg_free_big") = none := by
-        rw [List.find?_eq_none]
-        intro q hq; simpa using hno q hq
-      simp only [tabE, h]
-      rw [ite_eq_right (sym_ne (by decide))]
-      exact ⟨none, rfl⟩
+  exact knotGN_below hT hM (fun a m r h => ⟨arMul_le h, arMul_ok h⟩) (fun a m r h => arMul_nla h) hty hsh fi n
 
-/-- **The link**: a returning run of the arena's knot, on arguments of the callee's types, is the run of
-    VeIR's interpreter on the parsed module. -/
+/-- **The link**: a returning run of the arena's knot, on arguments of the callee's types and from a memory with `NLA`, is
+    the run of VeIR's interpreter on the parsed module. -/
 theorem knotAN_le_interp (hT : TOK T) (hM : ArHandlers M T) (hty : typedRC fns = true)
-    (hsh : RcShapedN M T fns) (hno : NoBig fns) (fi n : Nat) {s : ByteArray} {ps : List MTy} {rt : MTy}
+    (hsh : RcShapedN M T fns) (fi n : Nat) {s : ByteArray} {ps : List MTy} {rt : MTy}
     (hs : sgRC fns s = some (ps, rt)) {a : Array RuntimeValue} (ha : ConfL T ps a.toList)
-    {m : MemoryState} {r : MemoryState × Array RuntimeValue}
+    {m : MemoryState} (hm : NLA m) {r : MemoryState × Array RuntimeValue}
     (h : @knotAN (ovfOf M) T fi fns n s a m = .ok r) :
     interpretSym M s a m = .ok r ∧ RsConform T rt r.2 :=
-  (knotAN_below hT hM hty hsh hno fi n).dir s ps rt a m r hs ha h
+  nlaO_interp (knotAN_below hT hM hty hsh fi n).1 hs ha hm h
 
 /-- The limit answers at the other symbols by its outer oracle. -/
 theorem limGN_other {fi : Nat} {al fr : AllocFn} {E : CallOracle} {s : ByteArray} (h1 : s ≠ sym "pg_inc")

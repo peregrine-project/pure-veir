@@ -33,9 +33,10 @@ theorem k_ne_c (n m : Nat) : s!"k{n}" ≠ s!"c{m}" := pfx_ne (by decide) (by dec
 theorem k_ne_a (n m : Nat) : s!"k{n}" ≠ s!"a{m}" := pfx_ne (by decide) (by decide) (by decide) _ _
 theorem k_ne_k {n m : Nat} (h : n ≠ m) : s!"k{n}" ≠ s!"k{m}" := by simpa [Nat.repr_inj] using h
 
-/-- The check of the count of `_rcb_reuse.t.n`, on the object `x0`. -/
-def reuseChkOps : List MOp :=
-  [MOp.load s!"k{1}" (MTy.i 32) s!"x{0}", MOp.const s!"k{2}" (MTy.i 32) 1,
+/-- The check of the count of `_rcb_reuse.t.n`, on the object `x0`: the count is compared with `q`. The emitted check has
+    `q = 1`; `q = 0` stands for a check that fails (`Header.lean`). -/
+def reuseChkOps (q : Int := 1) : List MOp :=
+  [MOp.load s!"k{1}" (MTy.i 32) s!"x{0}", MOp.const s!"k{2}" (MTy.i 32) q,
    MOp.icmp s!"k{3}" 0 (MTy.i 32) s!"k{1}" s!"k{2}"]
 
 /-- **The emitted reuse with the count check** `_rcb_reuse.t.n(x0 = w, x1, …, xn)`: on a box, a
@@ -329,7 +330,7 @@ theorem CountViewD.congr_mem {C D : List Nat} {m₀ m m' : MemoryState} (hv : Co
     written on the memory (the fresh path of `_rcb_reuse`) are, on the view, the persistent
     allocation of the owned-only constructor rule (`allocCtor`): the view extends, holds the new
     constructor value, and is a view of the memory with the new object counted. -/
-theorem fresh_view {R : RtCtx} [NoKinds R] {C D : List Nat} {m₀ m m₁ m₂ m₃ : MemoryState} {P : Pointer}
+theorem fresh_view {R : RtCtx} {C D : List Nat} {m₀ m m₁ m₂ m₃ : MemoryState} {P : Pointer}
     {ci : CtorInfo} {vs : List IVal} {ys : List Pointer}
     (hv : CountViewD C D m₀ m) (hinv : HeapInv m₀) (hci : ci.cidx < 245) (hn : ys.length = ci.size)
     (hn256 : ci.size < 256) (hus : ci.usize = 0) (hss : ci.ssize = 0)
@@ -339,7 +340,8 @@ theorem fresh_view {R : RtCtx} [NoKinds R] {C D : List Nat} {m₀ m m₁ m₂ m�
     (h1 : m₁.llvmStore (ptrAt P.address.toNat)
       (.int 64 (.val (BitVec.ofNat 64 (RC.initWord ci.cidx ys.length (ctorBytes ys.length 0 0))))) =
         .ok m₂)
-    (h2 : storeWords m₂ (P.address.toNat + 8) ys = .ok m₃) (hpos : 0 < ci.size) :
+    (h2 : storeWords m₂ (P.address.toNat + 8) ys = .ok m₃) (hpos : 0 < ci.size)
+    (hpl : CtorPlain R ci := by exact NoKinds.plain _) :
     ∃ m₀', CountViewD (P.address.toNat :: C) (D.filter (· < m₀.objects.size)) m₀' m₃ ∧
       Extends m₀ m₀' ∧ HeapInv m₀' ∧ RObj R m₀' (.ctor ci vs []) P.address.toNat := by
   have hcb : ctorBytes ci.size ci.usize ci.ssize = ctorBytes ys.length 0 0 := by rw [hus, hss, hn]
@@ -375,7 +377,7 @@ theorem fresh_view {R : RtCtx} [NoKinds R] {C D : List Nat} {m₀ m m₁ m₂ m�
   obtain ⟨hext, hinv', hrv⟩ := alloc_ctor_spec (R := R)
     (m := { m₀ with heapLimit := m.heapLimit }) hinv (by omega) hn256 (by rw [hcb, hcb8]; omega)
     hvl hn (fun k h1 h2 => RObj_mono_ext hext0 _ _ (hrel k h1 h2)) hac₀
-    (ctorHasFields_of_pos hpos)
+    (ctorHasFields_of_pos hpos) hpl
   obtain ⟨-, -, -, -, -, hhdr₀, -, -, -, -⟩ := allocCtor_facts hac₀ hn (by omega) hn256
     (by rw [hcb, hcb8]; omega) hus hss
   -- the counted header written on the persistent allocation: `CountViewD.init`
@@ -577,12 +579,12 @@ theorem fresh_block (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a m) (
   | ub o => simp only [Interp.bind_ub]
   | fail o => simp only [Interp.bind_fail]
 
-/-- **The check on a count other than `1`**: false. -/
-theorem reuse_chk_ne {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
-    (regs : Regs) {a c : Nat} (ha : a < 2 ^ 64) (h0 : a ≠ 0)
+/-- **The check on a count other than `q`**: false. -/
+theorem reuse_chk_neq {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    (regs : Regs) {a c q : Nat} (ha : a < 2 ^ 64) (h0 : a ≠ 0)
     (hx0 : regs s!"x{0}" = some (.addr (.val ⟨UInt64.ofNat a⟩))) (m : MemoryState)
-    (hs : ScalarAt m a 4 c) (hc : c ≠ 1) :
-    ∃ regsK, execOps T call reuseChkOps (regs, ({ m with depth := m.depth + 1 } : MemoryState)) =
+    (hs : ScalarAt m a 4 c) (hc : c ≠ q) (hq : q < 2 ^ 32) :
+    ∃ regsK, execOps T call (reuseChkOps (q : Int)) (regs, ({ m with depth := m.depth + 1 } : MemoryState)) =
         .ok (regsK, { m with depth := m.depth + 1 }) ∧ regsK s!"k{3}" = some (.int 1 (.val 0#1)) ∧
       ∀ s, (∀ i : Nat, s ≠ s!"k{i}") → regsK s = regs s := by
   have hP : (⟨UInt64.ofNat a⟩ : Pointer).address.toNat = a :=
@@ -591,14 +593,14 @@ theorem reuse_chk_ne {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .inte
     (by rw [hP]; exact h0) (by rw [hP]; exact hs)
   have hc32 : c < 2 ^ 32 := by have := hs.1; simpa using this
   have e12 : s!"k{1}" ≠ s!"k{2}" := k_ne_k (by decide)
-  have hv : LLVM.Int.icmp (LLVM.Int.val (BitVec.ofNat 32 c)) (LLVM.Int.val (BitVec.ofInt 32 1))
+  have hv : LLVM.Int.icmp (LLVM.Int.val (BitVec.ofNat 32 c)) (LLVM.Int.val (BitVec.ofInt 32 (q : Int)))
       LLVM.IntPred.eq = LLVM.Int.val 0#1 := by
-    have hne : (BitVec.ofNat 32 c == BitVec.ofInt 32 1) = false := by
-      rw [beq_eq_false_iff_ne]
+    have hne : (BitVec.ofNat 32 c == BitVec.ofInt 32 (q : Int)) = false := by
+      rw [beq_eq_false_iff_ne, BitVec.ofInt_natCast]
       intro h
       have := congrArg BitVec.toNat h
-      simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hc32] at this
-      omega
+      rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hc32, Nat.mod_eq_of_lt hq] at this
+      exact hc this
     simp only [LLVM.Int.icmp, LLVM.IntPred.eval, Id.run, hne]
     rfl
   have hpr : LLVM.IntPred.fromNat 0 = some LLVM.IntPred.eq := rfl
@@ -606,6 +608,16 @@ theorem reuse_chk_ne {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .inte
     Regs.int, Regs.set_same, Regs.set_other _ _ e12, hpr]
   refine ⟨_, rfl, by simp only [Regs.set_same]; rw [hv], fun s hs' => ?_⟩
   rw [Regs.set_other _ _ (hs' 3), Regs.set_other _ _ (hs' 2), Regs.set_other _ _ (hs' 1)]
+
+/-- **The check on a count other than `1`**: false. -/
+theorem reuse_chk_ne {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    (regs : Regs) {a c : Nat} (ha : a < 2 ^ 64) (h0 : a ≠ 0)
+    (hx0 : regs s!"x{0}" = some (.addr (.val ⟨UInt64.ofNat a⟩))) (m : MemoryState)
+    (hs : ScalarAt m a 4 c) (hc : c ≠ 1) :
+    ∃ regsK, execOps T call reuseChkOps (regs, ({ m with depth := m.depth + 1 } : MemoryState)) =
+        .ok (regsK, { m with depth := m.depth + 1 }) ∧ regsK s!"k{3}" = some (.int 1 (.val 0#1)) ∧
+      ∀ s, (∀ i : Nat, s ≠ s!"k{i}") → regsK s = regs s :=
+  reuse_chk_neq hT regs ha h0 hx0 m hs hc (by decide)
 
 /-- **The checked reuse on a token of count other than `1`, as a step of the invariant**: the
     reference of the token is released (`pg_dec`, the owned-only `decCall_spec`) and a new object with

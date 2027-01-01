@@ -1,6 +1,7 @@
 module
 
 public import PureVeir.Proof.RcReuse.Own
+public import PureVeir.Proof.ReuseInv.HeaderD
 import all PureVeir.Compiler.RC
 import all Lean.Compiler.LCNF.Basic
 
@@ -21,7 +22,7 @@ reuse, whose meaning is a premise (`TypR`):
 namespace PureVeir.Proof.RcMain.Live.Reu
 
 open Lean Lean.Compiler.LCNF PureVeir.Impure PureVeir.Compiler
-open PureVeir.Proof.RcMain.Live.Bor (pfT initK JCtx)
+open PureVeir.Proof.RcMain.Live.Bor (pfT initK)
 
 variable {Cs Bs : List Name} {ar : Name → Nat} {Pg : IProg} {F : Name → List Bool}
   {sp : Name → Option Sp}
@@ -106,10 +107,14 @@ theorem GEnv.args {Γ : TEnv} {ρ : IEnv} (h : GEnv Pg F Cs Bs sp ar Γ ρ) :
     · exact h.obj hx (ho x List.mem_cons_self)
     · exact GEnv.args h hr (fun z hz => ho z (List.mem_cons_of_mem _ hz)) u hu
 
+/-- A value of the fragment that passes the check of a reset. -/
+theorem CValP.rarg {v : IVal} (h : CValP Cs ar v) {n M : Nat} (hv : skArg n M v = true) : RArg n M v :=
+  skArg.rarg hv fun ci os sc he => by subst he; cases h with | ctor _ _ h1 => exact ⟨h1, rfl⟩
+
 /-- The meaning of the runtime functions of reset and reuse in the counted program. -/
 structure SpV (Pg : IProg) (sp : Name → Option Sp) : Prop where
   reset : ∀ f n M, sp f = some (.reset n M) → ∀ k vs w, callDecl Pg k f vs = .ok w →
-    w = .erased ∧ ∃ ci os sc, vs = [.ctor ci os sc] ∧ ci.size = n
+    w = .erased ∧ ∃ v, vs = [v] ∧ skArg n M v = true
   reuse : ∀ f t n, sp f = some (.reuse t n) → t < 245 ∧ ∀ k v us w, callDecl Pg k f (v :: us) = .ok w →
     w = .ctor (RCB.reuseCI t n) us []
 
@@ -275,11 +280,11 @@ theorem cval_own (hP : TypR Pg F Cs Bs sp ar) :
             exact ihn.1 _ _ _ w ⟨_, _, _, _, _, _, _, _, this⟩ hg he
           · cases he
         · cases he
-      | jp _ _ _ _ own _ _ _ _ d k ps _ _ _ _ hj _ _ _ hb hk =>
+      | jp _ _ _ _ own _ _ _ _ _ _ d k ps _ _ _ _ hj _ _ _ _ hb hk =>
         simp only [evalCode] at he
         exact ihn.1 _ _ k w ⟨_, _, _, _, _, _, _, _, hk⟩
           (.jp _ _ _ _ _ hg hj ⟨_, _, _, _, _, _, _, _, hb⟩) he
-      | jmp _ _ _ _ _ _ _ j args xs ha hx =>
+      | jmp _ _ _ _ _ _ _ _ j args xs ha hx =>
         simp only [evalCode, argVals, ha] at he
         obtain ⟨vs, hvs, he⟩ := bind_ok_inv he
         have hva := hg.args (argVals_fvars_inv hvs) hx

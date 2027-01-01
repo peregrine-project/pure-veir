@@ -77,7 +77,7 @@ theorem rcMainR_level {mu : AllocFn} (hmu : MuOK mu) {sg8 sg : IntegerType.Signe
   exact ⟨hk, h1, h2⟩
 
 variable {vctx : WfIRContext OpCode} {M : ModuleEnv vctx} {T : MTy → TypeAttr} {alc on : Bool} {e : FVarId}
-  {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc fs : Nat} {A : Tab}
+  {root : Name} {ds : List (Decl .impure)} {K : Kd} {X : Cnt} {fc : Nat}
 
 /-- **One level**, from a run of the counted program. -/
 theorem knotR_num_level (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
@@ -147,7 +147,7 @@ theorem knotR_num_level (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) 
     premises `hN`, `hR`, `hK` are those of `rcFrontB_num`, the others are those of `rcFrontS_arena`. -/
 theorem rcFrontS_num (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
     (hK : KernelRuns (interpretSym M)) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hO : rcOutRA alc on root X = true) (hP : rcParsedRA M T alc on root X (arMod alc on C) = true)
     (hA : rcArR root X = true) {n₀ k : Nat}
     (hrun : callDecl (progFull ds) n₀ root [] = .ok (.num k)) (hcost : BudgetS e root ds)
@@ -157,11 +157,10 @@ theorem rcFrontS_num (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR
     (∃ r, interpretSym M (sym (mangle (nameStr root))) #[] m = .ok r ∧ RunArena lo hi k r ∧ NumFreed m r.1) ∨
     ∀ F fi fuel n, ∃ op, knotM (numMul M T F) T fi (fueled (fuel + 4) (tableRT alc on root X)) n
       (sym (mangle (nameStr root))) #[] m = .fail op := by
-  simp only [rcCheckT, Bool.and_eq_true] at h
-  have h1 := h.1
+  have h1 := h
   simp only [rcCheckR, Bool.and_eq_true] at h1
-  obtain ⟨b, hb⟩ := sizes_of_flow h.2 (srcB_sound h1.1.1).2.2.2.1 (callDecl_srcD h1.1.1 hrun)
-  obtain ⟨⟨m₁, h3⟩, h4⟩ := counted_run h.1 hrun hb
+  obtain ⟨b, hb⟩ := budget_of_check h (callDecl_srcD h1.1.1 hrun)
+  obtain ⟨⟨m₁, h3⟩, h4⟩ := counted_run h hrun hb
   have key := knotR_num_level hT hM hN hR hK hX h1.1.2 hC hO hP hA h3 (Nat.lt_of_le_of_lt h4 (hcost _ _ hb)) hst hm
   by_cases hex : ∃ r, interpretSym M (sym (mangle (nameStr root))) #[] m = .ok r ∧ RunArena lo hi k r ∧
       NumFreed m r.1
@@ -177,7 +176,7 @@ theorem rcFrontS_num_link {σ : Type} {Y : Machine σ} (Bd : Builds Y) (E : BitV
     (hk : ∀ n ∈ kernelNames, interpretSym M (sym n) = linkOracle Y Bd E (sym n))
     (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
     (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hO : rcOutRA alc on root X = true) (hP : rcParsedRA M T alc on root X (arMod alc on C) = true)
     (hA : rcArR root X = true) {n₀ k : Nat}
     (hrun : callDecl (progFull ds) n₀ root [] = .ok (.num k)) (hcost : BudgetS e root ds)
@@ -193,7 +192,7 @@ open PureVeir.Proof.ArenaHm in
 /-- `rcFrontS_num` from the start of the module, with `hm` computed. -/
 theorem rcFrontS_num_start (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
     (hK : KernelRuns (interpretSym M)) (hX : cntOf e root ds K = X)
-    (h : rcCheckT fc fs A e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
+    (h : rcCheckR fc e root ds X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hO : rcOutRA alc on root X = true) (hP : rcParsedRA M T alc on root X (arMod alc on C) = true)
     (hA : rcArR root X = true) {n₀ k : Nat}
     (hrun : callDecl (progFull ds) n₀ root [] = .ok (.num k)) (hcost : BudgetS e root ds)

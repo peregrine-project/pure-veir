@@ -68,7 +68,10 @@ def isBoxCond (p : String) : GenM String := do
   let isS ← fresh; emit (.icmp isS 0 (.i 64) lo one)
   return isS
 
-/-- `pg_inc(o)`: `m_rc + 1` unless `o` is a box or persistent (`m_rc = 0`). -/
+/-- `pg_inc(o)`: `m_rc + 1` unless `o` is a box or persistent (`m_rc = 0`). If the new count wraps to `0`, the object would
+    get its `2^32`-th reference: the run stops, by a request of `2^64 - 1` bytes, which `pg_alloc` refuses. One test
+    finds both rare cases: `m_rc + 1 <u 2` holds for `m_rc = 0` and `m_rc = 2^32 - 1` only. The block `rare` separates
+    them. -/
 def incFn (P : IProg) : Except CompileError MFunc := do
   let g : GenM Unit := do
     let o ← fresh "x"
@@ -76,13 +79,21 @@ def incFn (P : IProg) : Except CompileError MFunc := do
     terminate (.condBr isS "done" [] "obj" [])
     startBlock "obj" []
     let rc ← loadAt (.i 32) o 0
-    let z32 ← constI 32 0
-    let z ← fresh; emit (.icmp z 0 (.i 32) rc z32)
-    terminate (.condBr z "done" [] "incr" [])
-    startBlock "incr" []
     let one ← constI 32 1
     let rc1 ← fresh; emit (.binop rc1 "add" (.i 32) rc one)
+    let two ← constI 32 2
+    let lt ← fresh; emit (.icmp lt 6 (.i 32) rc1 two)
+    terminate (.condBr lt "rare" [] "incr" [])
+    startBlock "incr" []
     emit (.store rc1 (.i 32) o)
+    terminate (.br "done" [])
+    startBlock "rare" []
+    let z32 ← constI 32 0
+    let z ← fresh; emit (.icmp z 0 (.i 32) rc z32)
+    terminate (.condBr z "done" [] "ovf" [])
+    startBlock "ovf" []
+    let big ← constI 64 (2 ^ 64 - 1)
+    let r ← fresh; emit (.call r .ptr "pg_alloc" [(big, .i 64)])
     terminate (.br "done" [])
     startBlock "done" []
     terminate (.ret (o, .ptr))

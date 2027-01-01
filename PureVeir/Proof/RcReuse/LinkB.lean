@@ -52,10 +52,19 @@ theorem ciEq_sound {a b : CtorInfo} (h : ciEq a b = true) : a = b := by
 def litEq : LitValue → LitValue → Bool
   | .nat a, .nat b => a == b
   | .str a, .str b => a == b
+  | .uint8 a, .uint8 b => a == b
+  | .uint16 a, .uint16 b => a == b
+  | .uint32 a, .uint32 b => a == b
+  | .uint64 a, .uint64 b => a == b
+  | .usize a, .usize b => a == b
   | _, _ => false
 
 theorem litEq_sound {a b : LitValue} (h : litEq a b = true) : a = b := by
   cases a <;> cases b <;> simp_all [litEq]
+
+/-- The check of literals accepts every literal: no class of literals is refused. -/
+theorem litEq_self (a : LitValue) : litEq a a = true := by
+  cases a <;> simp [litEq]
 
 /-- The check of `NameOK`. -/
 def nameOKB (ds dr : List (Decl .impure)) (ss : List Sk) (f : Name) : Bool :=

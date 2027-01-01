@@ -36,7 +36,7 @@ def encA : REnc where
 
 theorem encA_onCtor : encA.OnCtor := by
   intro v hv
-  refine ⟨?_, rfl⟩
+  refine ⟨?_, rfl, rfl⟩
   cases v with
   | ctor i os sc => exact absurd rfl (hv i os sc)
   | _ => rfl

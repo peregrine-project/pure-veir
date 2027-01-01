@@ -23,7 +23,14 @@ namespace PureVeir.Proof.RcMain.Live.Reu
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} [LiveB]
+/-- **The bound of the count of references**: the references of a state and the budget of increments are
+    less than `W`. It is a parameter: a run of cost `c` is taken with `W = c + 1`, and an object that gets
+    too many references makes `pg_inc` fail (`incCall_spec`). -/
+class CntBound where
+  /-- The bound. -/
+  W : Nat
+
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} [LiveB] [CntBound]
 
 /-- **The memory part of the invariant**: a view `m₀` of `m`, the tokens `K` and the live objects `G`, on
     which `P` holds; the counted heap with the references `Tk`; closedness; a budget `B` of
@@ -31,7 +38,7 @@ variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} [LiveB]
 def CMem (U : List CEnt) (P : List CEnt → List CEnt → MemoryState → Prop) (Tk Bw : List Nat) (B : Nat)
     (m : MemoryState) : Prop :=
   ∃ m₀ D G K, CountViewD (U.map CEnt.a) D m₀ m ∧ HeapInv m₀ ∧ P K G m₀ ∧ CHeap K U m G Tk ∧ CClosed G Tk ∧
-    total G Tk + B < 2 ^ 32 ∧ ∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws
+    total G Tk + B < CntBound.W ∧ ∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws
 
 theorem CMem.imp {U : List CEnt} {P P' : List CEnt → List CEnt → MemoryState → Prop} {Tk Bw : List Nat}
     {B : Nat} {m : MemoryState} (h : CMem U P Tk Bw B m) (hP : ∀ K G m₀, P K G m₀ → P' K G m₀) :
@@ -48,22 +55,24 @@ theorem CMem.setBw {U : List CEnt} {P : List CEnt → List CEnt → MemoryState 
   · exact .inr (List.mem_append_left _ hp)
   · exact h7 p hp
 
-/-- **One `pg_inc` under the memory invariant** on a referenced address. -/
+/-- **One `pg_inc` under the memory invariant** on a referenced address: the model fails, or there is one
+    more reference. -/
 theorem CMem.inc {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
-    (fi : Nat) (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
+    (hmx : MaxFails call) (fi : Nat) (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
     {U : List CEnt} {P : List CEnt → List CEnt → MemoryState → Prop} {Tk Bw : List Nat} {B : Nat}
     {m : MemoryState} {p : Nat}
     (h : CMem U P Tk Bw (B + 1) m) (hp : p ∈ Tk ∨ p ∈ Bw) (hlt : p < 2 ^ 64) :
-    ∃ m', call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m =
-      .ok (m', #[.addr (.val ⟨UInt64.ofNat p⟩)]) ∧ CMem U P (p :: Tk) Bw B m' := by
+    OkOrFail (call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m)
+      (fun r => r.2 = #[.addr (.val ⟨UInt64.ofNat p⟩)] ∧ CMem U P (p :: Tk) Bw B r.1) := by
   obtain ⟨m₀, D, G, K, hv, hinv, hP, hch, hcl, hb, hBw⟩ := h
   have hpr : p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws := by
     rcases hp with hp | hp
     · exact .inr (List.mem_append_left _ hp)
     · exact hBw p hp
-  obtain ⟨m', hrun, hch', hfr⟩ := incCall_spec hT fi hinc hch hcl hpr (by omega) hlt
+  refine (incCall_spec hT hmx fi hinc hch hcl hpr hlt).mono ?_
+  rintro r ⟨hr, hch', hfr⟩
   obtain ⟨D', hv'⟩ := hv.ofDFrame hfr fun e he => List.mem_map.mpr ⟨e, hch.sub e he, rfl⟩
-  refine ⟨m', hrun, m₀, D', G, K, hv', hinv, hP, hch', fun q hq => ?_, ?_, fun q hq => ?_⟩
+  refine ⟨hr, m₀, D', G, K, hv', hinv, hP, hch', fun q hq => ?_, ?_, fun q hq => ?_⟩
   · rcases List.mem_append.mp hq with hq | hq
     · rcases List.mem_cons.mp hq with rfl | hq
       · rcases hpr with h1 | h1
@@ -85,6 +94,7 @@ structure SubOK (Tk : List Nat) (G G' : List CEnt) : Prop where
   even : ∀ e ∈ G, e.a % 2 = 0
   closed : CClosed G' Tk
 
+omit [CntBound] in
 theorem Keep.subOK {G₀ G G' : List CEnt} {T₀ Tk : List Nat} {M m₀ : MemoryState} (h : Keep G₀ T₀ M G m₀)
     (hT : ∀ a ∈ T₀, a ∈ Tk) (hs : SubOK Tk G G') : Keep G₀ T₀ M G' m₀ :=
   h.sub hT hs.sub hs.nodup hs.even hs.closed
@@ -161,7 +171,7 @@ def RetOK (R : RtCtx) (K G : List CEnt) (Tx : List Nat) (m₀ : MemoryState) (k 
   ∃ p, r.2 = #[.addr (.val ⟨UInt64.ofNat p⟩)] ∧ p < 2 ^ 64 ∧
     ∃ (U' : List CEnt) (m₀' : MemoryState) (D' : List Nat) (G' : List CEnt),
       CountViewD (U'.map CEnt.a) D' m₀' r.1 ∧ HeapInv m₀' ∧ Keep G Tx m₀ G' m₀' ∧ RObj R m₀' w p ∧
-      CHeap K U' r.1 G' (p :: Tx) ∧ CClosed G' (p :: Tx) ∧ total G' (p :: Tx) + k < 2 ^ 32
+      CHeap K U' r.1 G' (p :: Tx) ∧ CClosed G' (p :: Tx) ∧ total G' (p :: Tx) + k < CntBound.W
 
 /-- **The specification of a callee with all parameters owned** (the leak-freedom `CallSpecC`). -/
 structure CallSpecC (R : RtCtx) (Pg : IProg) (call : CallOracle) (f : Name) (n : Nat)
@@ -172,7 +182,7 @@ structure CallSpecC (R : RtCtx) (Pg : IProg) (call : CallOracle) (f : Name) (n :
     as.length = n →
     (∀ j (h1 : j < vs.length) (h2 : j < as.length), RObj R m₀ vs[j] as[j]) →
     (∀ a ∈ as, a < 2 ^ 64) → CHeap K U m G (as ++ Tx) → CClosed G (as ++ Tx) →
-    total G (as ++ Tx) + (Bf vs + k) < 2 ^ 32 → Pre vs →
+    total G (as ++ Tx) + (Bf vs + k) < CntBound.W → Pre vs →
     OkOrFail (call (sym (mangle (nameStr f)))
         (as.map fun a => RuntimeValue.addr (.val ⟨UInt64.ofNat a⟩)).toArray m)
       fun r => ∃ w, (∃ n, callDecl Pg n f vs = .ok w) ∧ IVal.FirstClass w ∧ RetOK R K G Tx m₀ k w r
@@ -188,7 +198,7 @@ structure CallSpecCB (R : RtCtx) (Pg : IProg) (call : CallOracle) (f : Name) (fl
     (∀ j (h1 : j < vs.length) (h2 : j < as.length), RObj R m₀ vs[j] as[j]) →
     (∀ a ∈ as, a < 2 ^ 64) → (∀ a ∈ selF fl as, Held G Tx a) →
     CHeap K U m G (selT fl as ++ Tx) → CClosed G (selT fl as ++ Tx) →
-    total G (selT fl as ++ Tx) + (Bf vs + k) < 2 ^ 32 → Pre vs →
+    total G (selT fl as ++ Tx) + (Bf vs + k) < CntBound.W → Pre vs →
     OkOrFail (call (sym (mangle (nameStr f)))
         (as.map fun a => RuntimeValue.addr (.val ⟨UInt64.ofNat a⟩)).toArray m)
       fun r => ∃ w, (∃ n, callDecl Pg n f vs = .ok w) ∧ IVal.FirstClass w ∧ RetOK R K G Tx m₀ k w r
@@ -211,7 +221,7 @@ structure ApplySpecC (R : RtCtx) (Pg : IProg) (call : CallOracle) (Bf : IVal →
     CountViewD (U.map CEnt.a) D m₀ m → HeapInv m₀ → GlobalsOK m₀ →
     RObj R m₀ vc c → RObj R m₀ vx x → c < 2 ^ 64 → x < 2 ^ 64 →
     CHeap K U m G (c :: x :: Tx) → CClosed G (c :: x :: Tx) →
-    total G (c :: x :: Tx) + (Bf vc vx + k) < 2 ^ 32 → Pre vc vx →
+    total G (c :: x :: Tx) + (Bf vc vx + k) < CntBound.W → Pre vc vx →
     OkOrFail (call (sym "pg_apply_1")
         #[.addr (.val ⟨UInt64.ofNat c⟩), .addr (.val ⟨UInt64.ofNat x⟩)] m)
       fun r => ∃ w, (∃ n, applyVal Pg n vc [vx] = .ok w) ∧ IVal.FirstClass w ∧ RetOK R K G Tx m₀ k w r
@@ -232,7 +242,7 @@ structure CloSpec1C (R : RtCtx) (Pg : IProg) (call : CallOracle) (f : Name) (Bf 
     LiveHolds m Ap.address.toNat 8 →
     (∀ j < 8, m.byte (UInt64.ofNat (Ap.address.toNat + j)) = ⟨UInt8.ofNat (x / 2 ^ (8 * j)), 0⟩) →
     RObj R m₀ vx x → x < 2 ^ 64 → CHeap K U m G (x :: Tx) → CClosed G (x :: Tx) →
-    total G (x :: Tx) + (Bf vx + k) < 2 ^ 32 → Pre vx →
+    total G (x :: Tx) + (Bf vx + k) < CntBound.W → Pre vx →
     OkOrFail (call (R.cloSym f) #[.addr (.val Ap)] m)
       fun r => ∃ w, (∃ n, callDecl Pg n f [vx] = .ok w) ∧ IVal.FirstClass w ∧ RetOK R K G Tx m₀ k w r
 
@@ -248,7 +258,7 @@ structure CloSpecNC (R : RtCtx) (Pg : IProg) (call : CallOracle) (f : Name) (n :
       ⟨UInt8.ofNat (as[i] / 2 ^ (8 * j)), 0⟩) →
     (∀ j (h1 : j < vs.length) (h2 : j < as.length), RObj R m₀ vs[j] as[j]) →
     (∀ a ∈ as, a < 2 ^ 64) → CHeap K U m G (as ++ Tx) → CClosed G (as ++ Tx) →
-    total G (as ++ Tx) + (Bf vs + k) < 2 ^ 32 → Pre vs →
+    total G (as ++ Tx) + (Bf vs + k) < CntBound.W → Pre vs →
     OkOrFail (call (R.cloSym f) #[.addr (.val Ap)] m)
       fun r => ∃ w, (∃ n, callDecl Pg n f vs = .ok w) ∧ IVal.FirstClass w ∧ RetOK R K G Tx m₀ k w r
 

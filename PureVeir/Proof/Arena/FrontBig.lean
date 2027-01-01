@@ -54,7 +54,7 @@ variable {vctx : WfIRContext OpCode} {M : ModuleEnv vctx} {T : MTy → TypeAttr}
 theorem moduleCnt_spec (hT : TOK T) (hK : KernelRuns (interpretSym M)) (F : Nat) :
     PureVeir.Proof.Mpn.Cnt.RtSpec (Free.CntLink.moduleCnt M T F) :=
   PureVeir.Proof.Mpn.Cnt.rtSpec_cntRuntime (PureVeir.Proof.Mpn.checkedRun_ok T) hT.int hT.ptr F
-    (Free.CntLink.kernelRuns_obj (hK.check fun _ => rfl))
+    (Free.CntLink.cntKernels_runs hK) (Free.CntLink.cntKernels_arr M T)
 
 /-- **One level**: a run of the knot over the number runtime fails, or it is the interpreter's run, returns the number and
     frees all other memory. -/
@@ -123,7 +123,8 @@ theorem rcFrontB_big_level (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers 
   rcases hf with hf | ⟨r, hr, hq⟩
   · exact .inl hf
   · obtain ⟨t, ht⟩ := knotAR_nullary hbel hty' hs hr
-    exact .inr ⟨r, hr, ((knotAR_below hT hM hbel hty' hsh n).dir _ [] t #[] m r ht trivial hr).1, hq⟩
+    exact .inr ⟨r, hr, (PureVeir.Proof.RcBlink.nlaO_interp (knotAR_below hT hM hbel (numRt_nla F) hty' hsh n).1 ht (a := #[]) trivial
+      hnl hr).1, hq⟩
 
 /-- **The program theorem from the runs of the model.** -/
 theorem rcFrontB_big_of (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M)

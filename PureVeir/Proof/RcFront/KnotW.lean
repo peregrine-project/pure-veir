@@ -22,11 +22,11 @@ namespace PureVeir.Proof.RcMain.Free.Bor
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 open PureVeir.Proof.RcBig (enterF)
-open PureVeir.Proof.RcBig.RcMain (primRes_args rvList_nums)
-open PureVeir.Proof.Arena (W padO wAl wFree wEnt NumB knotR extR tabR rcGR knotR_fix al16 symdi symfd symfi symad
+open PureVeir.Proof.RcBig.RcMain (rvList_nums)
+open PureVeir.Proof.Arena (DecC W padO wAl wFree wEnt NumB knotR extR tabR rcGR knotR_fix al16 symdi symfd symfi symad
   symai symaf)
 
-variable {T : MTy → TypeAttr} {fi : Nat} {fns : List (ByteArray × Nat × MFunc)} {s : ByteArray} [NumB]
+variable {T : MTy → TypeAttr} {fi : Nat} {fns : List (ByteArray × Nat × MFunc)} {s : ByteArray} [NumB] [DecC]
 
 /-- The knot of the world `w` over the runtime `rt`. -/
 noncomputable abbrev knotB (rt : CallOracle) (w : W) (T : MTy → TypeAttr) (fi : Nat)
@@ -82,12 +82,32 @@ theorem wFree_eq [NumM] (hal : NumM.al) {args : Array RuntimeValue} (h : FreeArg
       · rfl
     rw [ite_eq_left this]
 
+/-- **What the world `w` needs of the addresses**: nothing in the plain world, which has no gap and whose `pg_free` is
+    the model's; else the mode has aligned objects. -/
+def AlW [NumM] (w : W) : Prop := (w = none ∧ NumB.k = none) ∨ NumM.al
+
+theorem AlW.gap [NumM] (h : AlW w) (hw : w ≠ none) : NumM.al := h.resolve_left fun h => hw h.1
+
+/-- `wFree_eq` for the worlds with `AlW`. -/
+theorem wFree_eqW [NumM] (hal : AlW w) {args : Array RuntimeValue} (h : FreeArg args) (m : MemoryState) :
+    wFree args m = pgFreeModel args m := by
+  rcases hal with ⟨-, hk⟩ | hal
+  · unfold wFree; rw [hk]
+  · exact wFree_eq hal h m
+
 omit [NumB] in
 theorem wAl_eq (args : Array RuntimeValue) (m : MemoryState) : wAl w args m = pgAlloc args (padO w m) := by
   cases w <;> rfl
 
+/-- **The knot runs the `pg_dec` of the mode.** -/
+def DecMode [NumM] : Prop := DecC.code = decM
+
+omit [NumB] [DecC] in
+/-- Without arrays that is the `pg_dec` that frees numbers. -/
+theorem decMode_new [NumM] [NoArr] (ho : NumM.old = false) : @DecMode Arena.decCNum _ := (decM_new ho).symm
+
 /-- **The runtime symbols at every level**: `FreeOK` from the contract of `pg_free_big` of the runtime. -/
-theorem knotB_rt [NumM] (ho : NumM.old = false) (hal : NumM.al) (hF : FreeBigOK (rt (sym "pg_free_big")))
+theorem knotB_rt [NumM] (hd : DecMode) (hal : AlW w) (hF : FreeBigOK (rt (sym "pg_free_big")))
     (hb : fns.find? (fun q => q.1 == sym "pg_free_big") = none) (n : Nat) :
     (∀ args m, knotB rt w T fi fns n (sym "pg_inc") args m =
       runFuncCFG T (knotB rt w T fi fns n) (fi + 4) incFnLit args m) ∧
@@ -99,10 +119,10 @@ theorem knotB_rt [NumM] (ho : NumM.old = false) (hal : NumM.al) (hF : FreeBigOK 
   · refine (knotR_fix n _ a m).trans ?_
     simp only [rcGR, ite_eq_right symdi.symm, ite_true]
   · refine (knotR_fix n _ a m).trans ?_
-    simp [rcGR, decM, ho]
+    simp only [rcGR, ite_true, show DecC.code = decM from hd]
   · refine (knotR_fix n _ a m).trans ?_
     simp only [rcGR, ite_eq_right symfd, ite_eq_right symfi, ite_true]
-    exact wFree_eq hal h m
+    exact wFree_eqW hal h m
   · have h1 : sym "pg_free_big" ≠ sym "pg_inc" := sym_ne (by decide)
     have h2 : sym "pg_free_big" ≠ sym "pg_dec" := sym_ne (by decide)
     have h3 : sym "pg_free_big" ≠ sym "pg_free" := sym_ne (by decide)
@@ -153,19 +173,16 @@ theorem primSpecC_knotB [NumM] [LiveB] {R : RtCtx} (hR : R.nat = cntRep) (hC : R
   | zero => exact .inl ⟨none, knotB_zero_fn h1 h2 h3 h4 _ m⟩
   | succ n =>
     rw [knotB_succ_fn h1 h2 h3 h4 hsa (hfn fn hl)]
-    obtain ⟨ns, rfl, rfl⟩ := primRes_args hf hs.2.2 hres
-    obtain ⟨hnum, hmv⟩ := rvList_nums hrl
-    rw [hR] at hnum hmv
-    have hnum' : ∀ x : Pointer, .addr (.val x) ∈ args → ∃ a, NatObj cntRep m₀ x.address.toNat a := fun x hx => by
-      obtain ⟨p, a, e, h⟩ := hnum _ hx
-      cases e; exact ⟨a, h⟩
+    obtain ⟨ns, rfl⟩ := primRes_shape hf hres
+    obtain ⟨hnum', hmv⟩ := rvList_nums hrl
+    rw [hR] at hnum' hmv
     have hG : ∀ x : Nat, (x % 2 = 1 ∨ x ∈ Tk ++ G.flatMap CEnt.ws) → x % 2 = 1 ∨ x ∈ G.map CEnt.a :=
       fun x hx => hx.elim .inl (hcl x)
     have hrl' := hmv m fun p a hp h => hch.natObj hv (hG _ (href p hp)) h
     refine (hspec _ (hR ▸ hC.of_failOr fun s hs a m => knotB_cntNames hrt n hs a m) fuel m _ _ v
       (hv.heapInv hinv) hrl' (fun x hx => by
         obtain ⟨a, ha⟩ := hnum' x hx
-        exact hch.numArg hcl hv hbd (href x hx) ha) (fun x y hx hy => by
+        exact (hch.numArg hcl hv hbd (href x hx) ha).imp fun h => h.elim) (fun x y hx hy => by
         by_cases hxy : x = y
         · exact .inr (.inr (.inl hxy))
         · obtain ⟨a, ha⟩ := hnum' x hx

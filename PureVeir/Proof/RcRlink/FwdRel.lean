@@ -11,16 +11,20 @@ import all Lean.Compiler.LCNF.Basic
 # The counted program returns when the source does: the relations
 
 `CF ds dr ss Γ T cr c c'`: the counted code `c'` is the source code `c` with counting code, and every
-reset and reuse has a meaning when the sizes agree:
+reset and reuse has a meaning:
 
-* `Γ`: variables that hold an object, with its size: a reset of `n` fields and a reuse without a reset
-  take such a variable; an alternative for a constructor with fields adds its discriminant;
+* `Γ`: what is known of variables (`Szs`): `(x, 0)`: the value of `x` is a constructor or a box of a constructor tag;
+  `(x, i + 1)`: it has the field `i`. An alternative for a constructor adds the first for its discriminant, a
+  projection adds the second. A reset with the mask `M` needs the fields in `M`, no size: the emitted function
+  reads the size from the header;
 * `T`: the tokens in scope: a reuse takes one of them;
 * `cr`: the resets that are still allowed; an alternative with fields allows one more. The budget of the
-  source pays for each alternative, so the number of resets of a run is bounded.
+  source pays for each alternative, so the number of resets of a run is bounded;
+* `J`: the resets in the body of each join point in scope that no alternative of the body pays for. A jump needs
+  that many allowed resets.
 
 `CF` is stronger than `CSim` of the reuse development, which says nothing about the arguments of a reset.
-`VS`, `ES`: values and environments, with equal sizes. `FSim`: the programs.
+`VS`, `ES`: values and environments. `FSim`: the programs.
 -/
 
 @[expose] public section
@@ -30,8 +34,16 @@ namespace PureVeir.Proof.RcRlink
 open Lean Lean.Compiler.LCNF PureVeir.Impure PureVeir.Compiler PureVeir.Proof PureVeir.Proof.RcMain
 open PureVeir.Proof.RcMain.Live.Reu
 
-/-- The objects with a known size. -/
+/-- What is known of variables: `(x, 0)`: a constructor or a box of a constructor tag; `(x, i + 1)`: the field `i` exists. -/
 abbrev Szs := List (FVarId × Nat)
+
+/-- The meaning of an entry of `Szs` for the value of the variable. -/
+def KnowV : Nat → IVal → Prop
+  | 0, v => skArg 0 0 v = true
+  | i + 1, v => ∃ ci os sc, v = .ctor ci os sc ∧ i < os.length
+
+/-- A projection of the field `i` of `x` shows that the field exists. -/
+def ProjV (l : LetValue .impure) (q : FVarId × Nat) : Prop := ∃ i h, l = .oproj i q.1 h ∧ q.2 = i + 1
 
 /-- The tag and the size of an alternative (`some none`: the default). -/
 def altKS : Alt .impure → Option (Option (Nat × Nat))
@@ -52,7 +64,7 @@ inductive LF (ds dr : List (Decl .impure)) (ss : List Sk) (Γ : Szs) (T : List F
       semOK dr ss (.reuse ci.cidx ci.size) = true →
       LF ds dr ss Γ T (.ctor ci args) (.fap (skName (.reuse ci.cidx ci.size)) args')
   | reuseD (ci : CtorInfo) (args args' : Array (Arg .impure)) (x : FVarId) :
-      args.toList.all argNT = true → args'.toList = .fvar x :: args.toList → (x, ci.size) ∈ Γ →
+      args.toList.all argNT = true → args'.toList = .fvar x :: args.toList → (x, 0) ∈ Γ →
       semOK dr ss (.reuseD ci.cidx ci.size) = true →
       LF ds dr ss Γ T (.ctor ci args) (.fap (skName (.reuseD ci.cidx ci.size)) args')
   | fap (f : Name) (args : Array (Arg .impure)) : args.toList.all argNT = true → NameOK ds dr ss f →
@@ -62,44 +74,72 @@ inductive LF (ds dr : List (Decl .impure)) (ss : List Sk) (Γ : Szs) (T : List F
   | app (h : FVarId) (args : Array (Arg .impure)) : isTok h = false → args.toList.all argNT = true →
       LF ds dr ss Γ T (.fvar h args) (.fvar h args)
 
+/-- The resets that the bodies of the join points in scope need. -/
+abbrev Crd := FVarId → Nat
+
+/-- No join point in scope needs a reset. -/
+def noC : Crd := fun _ => 0
+
+/-- `J` after a binding of `y`: `m` resets for a join point, `0` for a value. -/
+def upC (J : Crd) (y : FVarId) (m : Nat) : Crd := fun x => if x == y then m else J x
+
+/-- `J` in the body of a join point with the parameters `ps`. -/
+def zpC (J : Crd) (ps : List FVarId) : Crd := fun x => if ps.contains x then 0 else J x
+
+theorem upC_self (J : Crd) (y : FVarId) (m : Nat) : upC J y m y = m := by simp [upC]
+
+theorem upC_ne (J : Crd) {x y : FVarId} (m : Nat) (h : x ≠ y) : upC J y m x = J x := by simp [upC, h]
+
+theorem zpC_nil (J : Crd) : zpC J [] = J := by funext x; simp [zpC]
+
+theorem zpC_noC (ps : List FVarId) : zpC noC ps = noC := by funext x; simp [zpC, noC]
+
+theorem zpC_cons (J : Crd) (p : FVarId) (ps : List FVarId) : zpC (upC J p 0) ps = zpC J (p :: ps) := by
+  funext x
+  by_cases h : x = p
+  · simp [zpC, upC, h]
+  · simp [zpC, upC, h]
+
 /-- **The counted code `c'` is the source code `c`** with counting code whose resets and reuses have a
-    meaning when the sizes agree. -/
+    meaning. `J` has the resets that the bodies of the join points need: a jump needs that many. -/
 inductive CF (ds dr : List (Decl .impure)) (ss : List Sk) :
-    Szs → List FVarId → Nat → Code .impure → Code .impure → Prop
-  | ret (Γ : Szs) (T : List FVarId) (cr : Nat) (x : FVarId) : isTok x = false →
-      CF ds dr ss Γ T cr (.return x) (.return x)
-  | jmp (Γ : Szs) (T : List FVarId) (cr : Nat) (j : FVarId) (args : Array (Arg .impure)) :
-      isTok j = false → args.toList.all argNT = true → CF ds dr ss Γ T cr (.jmp j args) (.jmp j args)
-  | inc (Γ : Szs) (T : List FVarId) (cr : Nat) (c : Code .impure) (x : FVarId) (n : Nat) (cc pp : Bool)
-      (k' : Code .impure) (h : Purity.impure = .impure) : CF ds dr ss Γ T cr c k' →
-      CF ds dr ss Γ T cr c (.inc x n cc pp k' h)
-  | dec (Γ : Szs) (T : List FVarId) (cr : Nat) (c : Code .impure) (x : FVarId) (n : Nat) (cc pp : Bool)
-      (o : Option Nat) (k' : Code .impure) (h : Purity.impure = .impure) : CF ds dr ss Γ T cr c k' →
-      CF ds dr ss Γ T cr c (.dec x n cc pp o k' h)
-  | tok (Γ Γ' : Szs) (T : List FVarId) (cr : Nat) (c : Code .impure) (d' : LetDecl .impure)
+    Crd → Szs → List FVarId → Nat → Code .impure → Code .impure → Prop
+  | ret {J : Crd} (Γ : Szs) (T : List FVarId) (cr : Nat) (x : FVarId) : isTok x = false → J x = 0 →
+      CF ds dr ss J Γ T cr (.return x) (.return x)
+  | jmp {J : Crd} (Γ : Szs) (T : List FVarId) (cr : Nat) (j : FVarId) (args : Array (Arg .impure)) :
+      isTok j = false → args.toList.all argNT = true → (∀ x ∈ RC.argsVars args, J x = 0) → J j ≤ cr →
+      CF ds dr ss J Γ T cr (.jmp j args) (.jmp j args)
+  | inc {J : Crd} (Γ : Szs) (T : List FVarId) (cr : Nat) (c : Code .impure) (x : FVarId) (n : Nat) (cc pp : Bool)
+      (k' : Code .impure) (h : Purity.impure = .impure) : CF ds dr ss J Γ T cr c k' →
+      CF ds dr ss J Γ T cr c (.inc x n cc pp k' h)
+  | dec {J : Crd} (Γ : Szs) (T : List FVarId) (cr : Nat) (c : Code .impure) (x : FVarId) (n : Nat) (cc pp : Bool)
+      (o : Option Nat) (k' : Code .impure) (h : Purity.impure = .impure) : CF ds dr ss J Γ T cr c k' →
+      CF ds dr ss J Γ T cr c (.dec x n cc pp o k' h)
+  | tok {J : Crd} (Γ Γ' : Szs) (T : List FVarId) (cr : Nat) (c : Code .impure) (d' : LetDecl .impure)
       (k' : Code .impure) (x : FVarId) (n M : Nat) (args : Array (Arg .impure)) :
       isTok d'.fvarId = true → d'.value = .fap (skName (.reset n M)) args → args.toList = [.fvar x] →
-      semOK dr ss (.reset n M) = true → (x, n) ∈ Γ → (∀ q ∈ Γ', q ∈ Γ ∧ q.1 ≠ d'.fvarId) →
-      CF ds dr ss Γ' (d'.fvarId :: T) cr c k' → CF ds dr ss Γ T (cr + 1) c (.let d' k')
-  | «let» (Γ Γ' : Szs) (T : List FVarId) (cr : Nat) (d d' : LetDecl .impure) (k k' : Code .impure) :
-      d'.fvarId = d.fvarId → LF ds dr ss Γ T d.value d'.value →
-      (∀ q ∈ Γ', q ∈ Γ ∧ q.1 ≠ d.fvarId) → CF ds dr ss Γ' T cr k k' →
-      CF ds dr ss Γ T cr (.let d k) (.let d' k')
-  | jp (Γ Γb Γk : Szs) (T : List FVarId) (cr : Nat) (d d' : FunDecl .impure) (k k' : Code .impure) :
+      semOK dr ss (.reset n M) = true → (x, 0) ∈ Γ → (∀ i, i < n → M.testBit i = true → (x, i + 1) ∈ Γ) →
+      (∀ q ∈ Γ', q ∈ Γ ∧ q.1 ≠ d'.fvarId) →
+      CF ds dr ss J Γ' (d'.fvarId :: T) cr c k' → CF ds dr ss J Γ T (cr + 1) c (.let d' k')
+  | «let» {J : Crd} (Γ Γ' : Szs) (T : List FVarId) (cr : Nat) (d d' : LetDecl .impure) (k k' : Code .impure) :
+      d'.fvarId = d.fvarId → LF ds dr ss Γ T d.value d'.value → (∀ x ∈ RC.letVars d.value, J x = 0) →
+      (∀ q ∈ Γ', (q ∈ Γ ∨ ProjV d.value q) ∧ q.1 ≠ d.fvarId) → CF ds dr ss (upC J d.fvarId 0) Γ' T cr k k' →
+      CF ds dr ss J Γ T cr (.let d k) (.let d' k')
+  | jp {J : Crd} (Γ Γb Γk : Szs) (T : List FVarId) (cr m : Nat) (d d' : FunDecl .impure) (k k' : Code .impure) :
       d'.fvarId = d.fvarId → jpParams d' = jpParams d → (∀ q ∈ Γb, q ∈ Γ ∧ q.1 ∉ jpParams d) →
-      (∀ q ∈ Γk, q ∈ Γ ∧ q.1 ≠ d.fvarId) → CF ds dr ss Γb T 0 d.value d'.value →
-      CF ds dr ss Γk T cr k k' → CF ds dr ss Γ T cr (.jp d k) (.jp d' k')
-  | cases (Γ : Szs) (T : List FVarId) (cr : Nat) (cs cs' : Cases .impure) (Γs : Nat → Szs)
-      (crs : Nat → Nat) : cs'.discr = cs.discr → isTok cs.discr = false →
+      (∀ q ∈ Γk, q ∈ Γ ∧ q.1 ≠ d.fvarId) → CF ds dr ss (zpC J (jpParams d)) Γb T m d.value d'.value →
+      CF ds dr ss (upC J d.fvarId m) Γk T cr k k' → CF ds dr ss J Γ T cr (.jp d k) (.jp d' k')
+  | cases {J : Crd} (Γ : Szs) (T : List FVarId) (cr : Nat) (cs cs' : Cases .impure) (Γs : Nat → Szs)
+      (crs : Nat → Nat) : cs'.discr = cs.discr → isTok cs.discr = false → J cs.discr = 0 →
       cs'.alts.toList.map altKS = cs.alts.toList.map altKS →
       (∀ (i : Nat) (a : Alt .impure), cs.alts.toList[i]? = some a →
-        (∀ q ∈ Γs i, q ∈ Γ ∨ (altSz a ≠ 0 ∧ q = (cs.discr, altSz a))) ∧ 2 * crs i ≤ 2 * cr + altCr a) →
+        (∀ q ∈ Γs i, q ∈ Γ ∨ (altTg a = true ∧ q = (cs.discr, 0))) ∧ 2 * crs i ≤ 2 * cr + altCr a) →
       (∀ (i : Nat) (a a' : Alt .impure), cs.alts.toList[i]? = some a → cs'.alts.toList[i]? = some a' →
-        CF ds dr ss (Γs i) T (crs i) a.getCode a'.getCode) → CF ds dr ss Γ T cr (.cases cs) (.cases cs')
+        CF ds dr ss J (Γs i) T (crs i) a.getCode a'.getCode) → CF ds dr ss J Γ T cr (.cases cs) (.cases cs')
 
-/-- The environment of the counted program has the objects of `Γ` and the tokens of `T`. -/
+/-- What `Γ` states holds in the environment of the counted program, which has the tokens of `T`. -/
 structure GOK (Γ : Szs) (T : List FVarId) (ρ' : IEnv) : Prop where
-  obj : ∀ q ∈ Γ, ∃ ci os sc, ρ'.find? q.1 = some (.ctor ci os sc) ∧ ci.size = q.2
+  obj : ∀ q ∈ Γ, ∃ v, ρ'.find? q.1 = some v ∧ KnowV q.2 v
   tok : ∀ w ∈ T, ∃ v, ρ'.find? w = some v
 
 mutual
@@ -115,18 +155,22 @@ inductive VS (ds dr : List (Decl .impure)) (ss : List Sk) : IVal → IVal → Pr
   | pap (f : Name) (us us' : List IVal) : f ∈ ds.map (·.name) → us.length = us'.length →
       (∀ (i : Nat) (o o' : IVal), us[i]? = some o → us'[i]? = some o' → VS ds dr ss o o') →
       VS ds dr ss (.pap f us) (.pap f us')
-  | jp (ρ ρ' : List (FVarId × IVal)) (ps : List FVarId) (b b' : Code .impure) (Γ : Szs)
-      (T : List FVarId) : ES ds dr ss ρ ρ' → GOK Γ T ρ' → (∀ q ∈ Γ, q.1 ∉ ps) →
-      CF ds dr ss Γ T 0 b b' → VS ds dr ss (.jp ρ ps b) (.jp ρ' ps b')
+  | jp {J : Crd} (ρ ρ' : List (FVarId × IVal)) (ps : List FVarId) (b b' : Code .impure) (Γ : Szs)
+      (T : List FVarId) : ES ds dr ss J ρ ρ' → GOK Γ T ρ' → (∀ q ∈ Γ, q.1 ∉ ps) →
+      CF ds dr ss (zpC J ps) Γ T 0 b b' → VS ds dr ss (.jp ρ ps b) (.jp ρ' ps b')
 
-/-- The environments: the counted one has token variables more. -/
+/-- The environments: the counted one has token variables more. `J` bounds the resets that the bodies of the
+    join points need. -/
 inductive ES (ds dr : List (Decl .impure)) (ss : List Sk) :
-    List (FVarId × IVal) → List (FVarId × IVal) → Prop
-  | nil : ES ds dr ss [] []
-  | val (ρ ρ' : List (FVarId × IVal)) (y : FVarId) (v v' : IVal) : ES ds dr ss ρ ρ' → VS ds dr ss v v' →
-      ES ds dr ss ((y, v) :: ρ) ((y, v') :: ρ')
-  | tok (ρ ρ' : List (FVarId × IVal)) (y : FVarId) (v' : IVal) : ES ds dr ss ρ ρ' → isTok y = true →
-      ES ds dr ss ρ ((y, v') :: ρ')
+    Crd → List (FVarId × IVal) → List (FVarId × IVal) → Prop
+  | nil {J : Crd} : ES ds dr ss J [] []
+  | val {J : Crd} (ρ ρ' : List (FVarId × IVal)) (y : FVarId) (v v' : IVal) : ES ds dr ss J ρ ρ' → VS ds dr ss v v' →
+      ES ds dr ss (upC J y 0) ((y, v) :: ρ) ((y, v') :: ρ')
+  | jp {J : Crd} (ρ ρ' : List (FVarId × IVal)) (y : FVarId) (ps : List FVarId) (b b' : Code .impure) (Γ : Szs)
+      (T : List FVarId) (m : Nat) : ES ds dr ss J ρ ρ' → GOK Γ T ρ' → (∀ q ∈ Γ, q.1 ∉ ps) →
+      CF ds dr ss (zpC J ps) Γ T m b b' → ES ds dr ss (upC J y m) ((y, .jp ρ ps b) :: ρ) ((y, .jp ρ' ps b') :: ρ')
+  | tok {J : Crd} (ρ ρ' : List (FVarId × IVal)) (y : FVarId) (v' : IVal) : ES ds dr ss J ρ ρ' → isTok y = true →
+      ES ds dr ss J ρ ((y, v') :: ρ')
 end
 
 /-- Lists of values, one by one. -/
@@ -168,40 +212,94 @@ theorem VSl.drop : ∀ (n : Nat) {os os' : List IVal}, VSl ds dr ss os os' →
   | n + 1, [], [], .nil => by simpa using ListRel.nil
   | n + 1, _ :: _, _ :: _, .cons _ hr => by simpa using VSl.drop n hr
 
-theorem ES.look : ∀ {ρ ρ' : IEnv}, ES ds dr ss ρ ρ' → ∀ {x : FVarId}, isTok x = false → ∀ {v : IVal},
+/-- **A value in the environments**: a variable that is not a join point with resets. -/
+theorem ES.look : ∀ {J : Crd} {ρ ρ' : IEnv}, ES ds dr ss J ρ ρ' → ∀ {x : FVarId}, isTok x = false → J x = 0 → ∀ {v : IVal},
     ρ.find? x = some v → ∃ v', ρ'.find? x = some v' ∧ VS ds dr ss v v'
-  | ρ, [], h, x, _, v, hv => by cases h; cases hv
-  | ρ, (y, u) :: ρ', h, x, hx, v, hv => by
+  | J, ρ, [], h, x, _, _, v, hv => by cases h; cases hv
+  | J, ρ, (y, u) :: ρ', h, x, hx, hJ, v, hv => by
     rw [IEnv.find?_cons]
     cases h with
     | val ρ _ _ v0 _ h hu =>
       rw [IEnv.find?_cons] at hv
       by_cases hy : (y == x) = true
       · simp only [hy, ite_true, Option.some.injEq] at hv ⊢; subst hv; exact ⟨u, rfl, hu⟩
-      · simp only [hy] at hv ⊢; exact ES.look h hx hv
+      · simp only [hy] at hv ⊢
+        exact ES.look h hx (by rwa [upC_ne _ _ (fun e => hy (by simp [e]))] at hJ) hv
+    | jp ρ ρ' _ ps b b' Γ T m h hG hn hb =>
+      rw [IEnv.find?_cons] at hv
+      by_cases hy : (y == x) = true
+      · obtain rfl := beq_iff_eq.1 hy
+        rw [upC_self] at hJ; subst hJ
+        simp only [hy, ite_true, Option.some.injEq] at hv ⊢; subst hv
+        exact ⟨_, rfl, .jp ρ ρ' ps b b' Γ T h hG hn hb⟩
+      · simp only [hy] at hv ⊢
+        exact ES.look h hx (by rwa [upC_ne _ _ (fun e => hy (by simp [e]))] at hJ) hv
     | tok _ _ _ _ h hy =>
       have hne : (y == x) = false := beq_false_of_ne fun e => by rw [e, hx] at hy; cases hy
-      rw [hne]; exact ES.look h hx hv
+      rw [hne]; exact ES.look h hx hJ hv
 
-theorem ES.params : ∀ {ps : List FVarId} {vs vs' : List IVal} {ρ ρ' : IEnv}, ES ds dr ss ρ ρ' →
-    VSl ds dr ss vs vs' → ES ds dr ss (bindParams ρ ps vs) (bindParams ρ' ps vs')
-  | [], vs, vs', ρ, ρ', h, _ => by simpa [bindParams] using h
-  | p :: ps, [], [], ρ, ρ', h, _ => by simpa [bindParams] using h
-  | p :: ps, v :: vs, v' :: vs', ρ, ρ', h, .cons hv hr => by
-    rw [Impure.bindParams_cons, Impure.bindParams_cons]
-    exact ES.params (.val ρ ρ' p v v' h hv) hr
+/-- **A join point in the environments**: its body needs at most the resets that `J` states. -/
+theorem ES.lookJ : ∀ {J : Crd} {ρ ρ' : IEnv}, ES ds dr ss J ρ ρ' → ∀ {x : FVarId}, isTok x = false →
+    ∀ {ρ₁ : List (FVarId × IVal)} {ps : List FVarId} {b : Code .impure}, ρ.find? x = some (.jp ρ₁ ps b) →
+      ∃ J₁ ρ₁' b' Γ T m, ρ'.find? x = some (.jp ρ₁' ps b') ∧ ES ds dr ss J₁ ρ₁ ρ₁' ∧ GOK Γ T ρ₁' ∧
+        (∀ q ∈ Γ, q.1 ∉ ps) ∧ CF ds dr ss (zpC J₁ ps) Γ T m b b' ∧ m ≤ J x
+  | J, ρ, [], h, x, _, _, _, _, hv => by cases h; cases hv
+  | J, ρ, (y, u) :: ρ', h, x, hx, ρ₁, ps, b, hv => by
+    rw [IEnv.find?_cons]
+    cases h with
+    | val ρ _ _ v0 _ h hu =>
+      rw [IEnv.find?_cons] at hv
+      by_cases hy : (y == x) = true
+      · simp only [hy, ite_true, Option.some.injEq] at hv ⊢; subst hv
+        cases hu with
+        | jp _ ρ' _ _ b' Γ T h1 h2 h3 h4 => exact ⟨_, ρ', b', Γ, T, 0, rfl, h1, h2, h3, h4, Nat.zero_le _⟩
+      · simp only [hy] at hv ⊢
+        rw [upC_ne _ _ (fun e => hy (by simp [e]))]
+        exact ES.lookJ h hx hv
+    | jp ρ ρ' _ ps b b' Γ T m h hG hn hb =>
+      rw [IEnv.find?_cons] at hv
+      by_cases hy : (y == x) = true
+      · obtain rfl := beq_iff_eq.1 hy
+        rw [upC_self]
+        simp only [hy, ite_true, Option.some.injEq] at hv ⊢
+        cases hv
+        exact ⟨_, ρ', b', Γ, T, m, rfl, h, hG, hn, hb, Nat.le_refl _⟩
+      · simp only [hy] at hv ⊢
+        rw [upC_ne _ _ (fun e => hy (by simp [e]))]
+        exact ES.lookJ h hx hv
+    | tok _ _ _ _ h hy =>
+      have hne : (y == x) = false := beq_false_of_ne fun e => by rw [e, hx] at hy; cases hy
+      rw [hne]; exact ES.lookJ h hx hv
 
-theorem ES.args {ρ ρ' : IEnv} (h : ES ds dr ss ρ ρ') : ∀ {as : List (Arg .impure)} {vs : List IVal},
-    as.all argNT = true → as.mapM (argVal ρ) = .ok vs →
+theorem ES.params : ∀ {ps : List FVarId} {vs vs' : List IVal} {J : Crd} {ρ ρ' : IEnv}, ES ds dr ss J ρ ρ' →
+    ps.length = vs.length → VSl ds dr ss vs vs' → ES ds dr ss (zpC J ps) (bindParams ρ ps vs) (bindParams ρ' ps vs')
+  | [], vs, vs', J, ρ, ρ', h, _, _ => by rw [zpC_nil]; simpa [bindParams] using h
+  | p :: ps, [], [], J, ρ, ρ', h, hl, _ => by simp at hl
+  | p :: ps, v :: vs, v' :: vs', J, ρ, ρ', h, hl, .cons hv hr => by
+    rw [Impure.bindParams_cons, Impure.bindParams_cons, ← zpC_cons]
+    exact ES.params (.val ρ ρ' p v v' h hv) (by simpa using hl) hr
+
+/-- The environments of a call. -/
+theorem ES.call {d : Decl .impure} {vs vs' : List IVal} (hl : (d.params.size == vs.length) = true)
+    (h : VSl ds dr ss vs vs') :
+    ES ds dr ss noC (bindParams [] (declParams d) vs) (bindParams [] (declParams d) vs') := by
+  have := ES.params (ps := declParams d) (.nil (J := noC)) (by simpa [declParams] using hl) h
+  rwa [zpC_noC] at this
+
+theorem mem_argsVars{args : Array (Arg .impure)} {x : FVarId} (h : Arg.fvar x ∈ args.toList) : x ∈ RC.argsVars args :=
+  List.mem_flatMap.2 ⟨_, h, List.mem_singleton.2 rfl⟩
+
+theorem ES.args {J : Crd} {ρ ρ' : IEnv} (h : ES ds dr ss J ρ ρ') : ∀ {as : List (Arg .impure)} {vs : List IVal},
+    as.all argNT = true → (∀ x, Arg.fvar x ∈ as → J x = 0) → as.mapM (argVal ρ) = .ok vs →
       ∃ vs', as.mapM (argVal ρ') = .ok vs' ∧ VSl ds dr ss vs vs'
-  | [], vs, _, hv => by simp only [List.mapM_nil] at hv ⊢; cases hv; exact ⟨[], rfl, .nil⟩
-  | a :: as, vs, ha, hv => by
+  | [], vs, _, _, hv => by simp only [List.mapM_nil] at hv ⊢; cases hv; exact ⟨[], rfl, .nil⟩
+  | a :: as, vs, ha, hJ, hv => by
     simp only [List.all_cons, Bool.and_eq_true] at ha
     rw [List.mapM_cons] at hv
     obtain ⟨u, hu, hv⟩ := bind_ok_inv hv
     obtain ⟨us, hus, hv⟩ := bind_ok_inv hv
     cases hv
-    obtain ⟨us', h1, h2⟩ := ES.args h ha.2 hus
+    obtain ⟨us', h1, h2⟩ := ES.args h ha.2 (fun x hx => hJ x (List.mem_cons_of_mem _ hx)) hus
     have hu' : ∃ u', argVal ρ' a = .ok u' ∧ VS ds dr ss u u' := by
       cases a with
       | erased => simp only [argVal] at hu ⊢; cases hu; exact ⟨_, rfl, .erased⟩
@@ -211,7 +309,7 @@ theorem ES.args {ρ ρ' : IEnv} (h : ES ds dr ss ρ ρ') : ∀ {as : List (Arg .
         | none => rw [hx] at hu; cases hu
         | some v =>
           rw [hx] at hu; cases hu
-          obtain ⟨u, hu, hs⟩ := h.look (by simpa [argNT] using ha.1) hx
+          obtain ⟨u, hu, hs⟩ := h.look (by simpa [argNT] using ha.1) (hJ x List.mem_cons_self) hx
           exact ⟨u, by rw [hu]; rfl, hs⟩
       | type => simp [argNT] at ha
     obtain ⟨u', hu1, hu2⟩ := hu'
@@ -228,8 +326,8 @@ theorem GOK.cons {Γ Γ' : Szs} {T : List FVarId} {ρ' : IEnv} (h : GOK Γ T ρ'
     (hΓ : ∀ q ∈ Γ', q ∈ Γ ∧ q.1 ≠ y) : GOK Γ' T ((y, v) :: ρ') where
   obj q hq := by
     obtain ⟨h1, h2⟩ := hΓ q hq
-    obtain ⟨ci, os, sc, h3, h4⟩ := h.obj q h1
-    exact ⟨ci, os, sc, by rw [IEnv.find?_cons, beq_false_of_ne (fun e => h2 e.symm)]; exact h3, h4⟩
+    obtain ⟨u, h3, h4⟩ := h.obj q h1
+    exact ⟨u, by rw [IEnv.find?_cons, beq_false_of_ne (fun e => h2 e.symm)]; exact h3, h4⟩
   tok w hw := by
     obtain ⟨u, hu⟩ := h.tok w hw
     rw [IEnv.find?_cons]
@@ -253,6 +351,73 @@ theorem GOK.params {Γ : Szs} {T : List FVarId} : ∀ {ps : List FVarId} {vs : L
     rw [Impure.bindParams_cons]
     exact GOK.params (h.cons fun q hq => ⟨hq, fun e => hn q hq (by rw [e]; exact List.mem_cons_self)⟩)
       fun q hq hm => hn q hq (List.mem_cons_of_mem _ hm)
+
+/-- **The argument of a reset has a meaning**: a constructor or a box, with the fields in the mask. -/
+theorem GOK.reset {Γ : Szs} {T : List FVarId} {ρ' : IEnv} (h : GOK Γ T ρ') {x : FVarId} {n M : Nat} (h0 : (x, 0) ∈ Γ)
+    (hM : ∀ i, i < n → M.testBit i = true → (x, i + 1) ∈ Γ) : ∃ v, ρ'.find? x = some v ∧ skArg n M v = true := by
+  obtain ⟨v, h1, h2⟩ := h.obj _ h0
+  have h3 : ∀ i, i < n → M.testBit i = true → ∃ ci os sc, v = .ctor ci os sc ∧ i < os.length := fun i hi hb => by
+    obtain ⟨u, h4, h5⟩ := h.obj _ (hM i hi hb)
+    rw [h1] at h4; cases h4; exact h5
+  refine ⟨v, h1, ?_⟩
+  cases v with
+  | ctor ci os sc =>
+    simp only [skArg, decide_eq_true_eq]
+    intro i hi hb
+    obtain ⟨_, _, _, e, h6⟩ := h3 i hi hb
+    cases e; exact h6
+  | num k =>
+    simp only [KnowV, skArg, Bool.and_eq_true, decide_eq_true_eq] at h2 ⊢
+    refine ⟨h2.1, fun i hi hb => ?_⟩
+    obtain ⟨_, _, _, e, -⟩ := h3 i hi hb
+    cases e
+  | _ => cases h2
+
+/-- The entry that an alternative adds. -/
+theorem KnowV.alt {v v' : IVal} (h : VS ds dr ss v v') {l : List (Alt .impure)} {t : Nat} {a : Alt .impure}
+    (ht : tagOf v = some t) (ha : altOf l t = some a) (hT : altTg a = true) : KnowV 0 v' := by
+  cases a with
+  | ctorAlt i c h' =>
+    have e := altOf_tag ha
+    simp only [altTg, decide_eq_true_eq] at hT
+    rw [← h.tag] at ht
+    cases v' with
+    | ctor => simp only [KnowV, skArg, decide_eq_true_eq]; exact fun i hi _ => absurd hi (Nat.not_lt_zero i)
+    | num k =>
+      simp only [tagOf, Option.some.injEq] at ht
+      simp only [KnowV, skArg, Bool.and_eq_true, decide_eq_true_eq]
+      exact ⟨by omega, fun i hi _ => hi⟩
+    | _ => simp [tagOf] at ht
+  | _ => cases hT
+
+/-- The environment after a `let`: a projection shows that the field exists. -/
+theorem GOK.letK {J : Crd} {Γ Γ' : Szs} {T : List FVarId} {ρ ρ' : IEnv} (h : GOK Γ T ρ') (he : ES ds dr ss J ρ ρ')
+    {l l' : LetValue .impure} (hl : LF ds dr ss Γ T l l') (hJ : ∀ x ∈ RC.letVars l, J x = 0) {P : IProg} {n : Nat} {r : IVal × Nat}
+    (hu : evalLetS P n ρ l = .ok r) {y : FVarId} {v : IVal}
+    (hΓ : ∀ q ∈ Γ', (q ∈ Γ ∨ ProjV l q) ∧ q.1 ≠ y) : GOK Γ' T ((y, v) :: ρ') := by
+  refine ⟨fun q hq => ?_, (h.cons (Γ' := []) fun _ h => by cases h).tok⟩
+  obtain ⟨h1, h2⟩ := hΓ q hq
+  rw [IEnv.find?_cons, beq_false_of_ne (fun e => h2 e.symm)]
+  rcases h1 with h1 | ⟨i, _, rfl, h4⟩
+  · exact h.obj q h1
+  · cases hl with
+    | oproj _ _ hx =>
+    cases n with
+    | zero => simp [evalLetS] at hu
+    | succ n =>
+    simp only [evalLetS] at hu
+    split at hu
+    · rename_i ci objs sc hr
+      split at hu
+      · rename_i w hw
+        obtain ⟨u', h5, h6⟩ := he.look hx (hJ _ (List.mem_singleton.2 rfl)) hr
+        cases h6 with
+        | ctor _ ci' _ os' _ _ hlen _ =>
+          refine ⟨_, h5, ?_⟩
+          rw [h4]
+          exact ⟨_, _, _, rfl, by rw [← hlen]; exact (List.getElem?_eq_some_iff.1 hw).1⟩
+      · cases hu
+    · cases hu
 
 /-! ## The alternatives -/
 
@@ -295,6 +460,6 @@ theorem altOf_sim {l l' : List (Alt .impure)} (h : l'.map altKS = l.map altKS) {
 structure FSim (ds dr : List (Decl .impure)) (ss : List Sk) : Prop where
   decl : ∀ f ∈ ds.map (·.name), ∃ d d' b b', (progC ds).decl? f = some d ∧ (progR dr ss).decl? f = some d' ∧
     d.value = .code b ∧ d'.value = .code b' ∧ declParams d' = declParams d ∧ d'.params.size = d.params.size ∧
-    CF ds dr ss [] [] 0 b b'
+    CF ds dr ss noC [] [] 0 b b'
 
 end PureVeir.Proof.RcRlink

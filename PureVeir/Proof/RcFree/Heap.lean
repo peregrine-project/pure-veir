@@ -339,7 +339,7 @@ theorem CHeapX.touch {g : CEnt} (h : CHeapX X U m G T) (hg : g ∈ G) (htg : ¬ 
   · by_cases hea : e.a = g.a
     · obtain rfl := h.udisj.eq_of_a (h.sub e he) (h.sub g hg) hea
       obtain ⟨c', hc, -⟩ := (h.obj e he).num_of_loose htg
-      exact .inr (.inr ⟨c, hc.setCount hs hn, hk _⟩)
+      exact .inr (.inr (.inl ⟨c, hc.setCount hs hn, hk _⟩))
     · exact frame_one h hg hf he hea (h.obj e he)
   · rcases h.valid p hp with h1 | h1 | h1
     · exact .inl h1
@@ -551,7 +551,7 @@ theorem CHeapX.addNum {e : CEnt} (h : CHeapX (idxs e ++ X) U m G Tk) (hcl : CClo
     (fun p hp => by
       rcases List.mem_cons.mp (show p ∈ numWord j :: (Tk ++ G.flatMap CEnt.ws) from hp) with rfl | hp
       · exact .inl (numWord_odd j)
-      · exact hcl p hp) hw (.inr (.inr ⟨c, hc, hk⟩)) hU fun _ h => by simp [arrI_num hw] at h
+      · exact hcl p hp) hw (.inr (.inr (.inl ⟨c, hc, hk⟩))) hU fun _ h => by simp [arrI_num hw] at h
   refine ⟨h1, h2, ?_⟩
   have : wlen e = 0 := by simp [wlen, arrI_num hw]
   simp only [total, List.length_cons, List.map_cons, List.sum_cons, this]

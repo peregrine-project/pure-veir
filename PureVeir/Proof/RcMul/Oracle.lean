@@ -74,12 +74,10 @@ theorem rtCnt_ovfE [NumM] [OvfRt] (N : NatRep) : RtCnt N ovfE where
     obtain ⟨hs, hr⟩ := ovfRt_words h
     exact ⟨⟨h.mem.heap hinv, .inl ⟨⟨h.mem.grow, fun _ => h.mem.dead⟩, fun p hp => ovfRes_odd h hp⟩⟩,
       _, hr, .inl ⟨hs, ptrAt_box_toNat hs⟩⟩
-  pow _ _ _ _ _ _ _ _ _ _ _ _ := .inl ⟨_, ovfE_ne (by decide) _ _⟩
-  shiftl _ _ _ _ _ _ _ _ _ _ _ _ := .inl ⟨_, ovfE_ne (by decide) _ _⟩
   shiftr _ _ _ _ _ _ _ _ _ _ _ _ := .inl ⟨_, ovfE_ne (by decide) _ _⟩
   bit o _ _ _ _ _ _ _ _ _ _ _ _ := .inl ⟨_, ovfE_ne (by cases o <;> decide) _ _⟩
-  gcd _ _ _ _ _ _ _ _ _ _ _ _ := .inl ⟨_, ovfE_ne (by decide) _ _⟩
-  log2 _ _ _ _ _ _ := .inl ⟨_, ovfE_ne (by decide) _ _⟩
+  calls e he := PureVeir.Proof.RcMain.Free.cfnN_fail fun _ _ =>
+    ⟨_, ovfE_ne (PureVeir.Proof.RcMain.natCalls_ne_ovf e he) _ _⟩
 
 /-- Its results are good in the sense of the big-number development: boxes, in a memory that only grew. -/
 theorem ovfE_good [OvfRt] : RtGoodO ovfE := by
@@ -117,8 +115,9 @@ theorem ovfE_models [OvfRt] (N : NatRep) : RtModels N ovfE := by
     refine (ovfRt_okOrFail _ m).mono fun r h => ?_
     obtain ⟨hs, hr⟩ := ovfRt_words h
     exact ⟨rtAlloc_of_ovfRes hinv h, _, hr, .inl ⟨hs, ptrAt_box_toNat hs⟩⟩
+  case calls => exact fun e he _ _ _ _ _ => hf _ (PureVeir.Proof.RcMain.natCalls_ne_ovf e he) _ _ _
   all_goals
-    simp only [NatFn2, NatCmp2, NatOfWord, UOfBigNat, NatFnAll, NatFnAll1]
+    simp only [NatFn2, NatCmp2, NatOfWord, UOfBigNat]
     intros
     exact hf _ (by decide) _ _ _
 

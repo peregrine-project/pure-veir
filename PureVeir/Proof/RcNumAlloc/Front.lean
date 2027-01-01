@@ -221,85 +221,11 @@ def BelowMul (M : ModuleEnv vctx) (mu : AllocFn) : Prop :=
   ∀ a m r, mu a m = .ok r → interpretSym M ovfSym a m = .ok r ∧ a.size = 2 ∧ ∃ p : Pointer, r.2 = #[.addr (.val p)]
 
 /-- `knotAN_below` for `mu`. -/
-theorem knotM_below (hT : TOK T) (hM : ArHandlers M T) (hb : BelowMul M mu) (hty : typedRC fns = true)
-    (hsh : RcShapedN M T fns) (hno : NoBig fns) (fi : Nat) :
-    ∀ n, Below M T fns (knotM mu T fi fns n) := by
-  obtain ⟨hinc, hdec, hfn⟩ := hsh
-  intro n
-  induction n with
-  | zero =>
-    exact limGN_below hT hM hinc hdec
-      ⟨fun _ _ _ _ _ _ _ _ _ h => by simp at h, fun _ _ _ _ _ _ h => by simp at h,
-        fun _ _ _ _ _ _ _ h => by simp at h⟩ fun _ _ => ⟨none, rfl⟩
-  | succ n ih =>
-    have step : ∀ q ∈ fns, ∀ a m r, ConfL T q.2.2.params a.toList →
-        runFuncCFG T (knotM mu T fi fns n) q.2.1 q.2.2 a m = .ok r →
-        interpretSym M q.1 a m = .ok r ∧ RsConform T q.2.2.ret r.2 := by
-      intro q hq a m r ha h
-      have h1 := List.all_eq_true.1 hty q hq
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
-      rw [← h1.1.2]
-      exact run_below hT ih h1.1.1 (hfn q hq) ha h
-    refine limGN_below hT hM hinc hdec
-      ⟨fun s ps rt a m r hrt hs ha h => ?_, fun s v m r hrt hv h => ?_,
-        fun s a m r hrt h3 ha h => ?_⟩ fun a m => ?_
-    · unfold tabE at h
-      split at h
-      · rename_i q hq
-        obtain ⟨hmem, hk⟩ := find?_some_mem hq
-        simp only [beq_iff_eq] at hk
-        simp only [sgRC, hrt, hq, Option.some.injEq, Prod.mk.injEq] at hs
-        obtain ⟨rfl, rfl⟩ := hs
-        rw [← hk]; exact step q hmem a m r ha h
-      · rename_i hq
-        split at h
-        · rename_i hm
-          subst hm
-          obtain ⟨h1, -, p, hp⟩ := hb _ _ _ h
-          have hrt' : rt = .ptr := by
-            simp only [sgRC, hrt, hq] at hs
-            exact ovfMul_ret hs
-          refine ⟨h1, ?_⟩
-          rw [hp, hrt']
-          exact rs_addr hT _
-        · cases h
-    · unfold tabE at h
-      split at h
-      · rename_i q hq
-        obtain ⟨hmem, hk⟩ := find?_some_mem hq
-        simp only [beq_iff_eq] at hk
-        have h1 := List.all_eq_true.1 hty q hmem
-        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at h1
-        have hsz : 1 = q.2.2.params.length := by simpa using runFuncCFG_size h1.1.1 h
-        rcases h1.2 with h2 | ⟨h2, h3⟩
-        · exact absurd hsz.symm h2
-        · rw [← hk, ← h3]
-          exact step q hmem _ m r (by rw [h2]; exact ⟨hv, trivial⟩) h
-      · split at h
-        · have h2 := (hb _ _ _ h).2.1
-          simp at h2
-        · cases h
-    · unfold tabE at h
-      split at h
-      · rename_i q hq
-        obtain ⟨hmem, hk⟩ := find?_some_mem hq
-        simp only [beq_iff_eq] at hk
-        have h1 := List.all_eq_true.1 hty q hmem
-        simp only [Bool.and_eq_true] at h1
-        obtain ⟨h4, h5⟩ := ptrN_sound hmem h3 (runFuncCFG_size h1.1.1 h) ha
-        rw [← hk, ← h5]
-        exact step q hmem _ m r h4 h
-      · split at h
-        · have h2 := (hb _ _ _ h).2.1
-          have := ptrN_three h3
-          omega
-        · cases h
-    · have h : fns.find? (fun q => q.1 == sym "pg_free_big") = none := by
-        rw [List.find?_eq_none]
-        intro q hq; simpa using hno q hq
-      simp only [tabE, h]
-      rw [ite_eq_right (sym_ne (by decide))]
-      exact ⟨none, rfl⟩
+theorem knotM_below (hT : TOK T) (hM : ArHandlers M T) (hb : BelowMul M mu)
+    (hn : ∀ a m r, mu a m = .ok r → NLA m → NLA r.1 ∧ r.1.depth = m.depth) (hty : typedRC fns = true)
+    (hsh : RcShapedN M T fns) (fi n : Nat) :
+    Below M T fns (nlaO (knotM mu T fi fns n)) ∧ OracleNLA (knotM mu T fi fns n) :=
+  knotGN_below hT hM hb hn hty hsh fi n
 
 /-- `knotAN_nullary` for `mu`. -/
 theorem knotM_nullary (hb : BelowMul M mu) (hty : typedRC fns = true) {fi n : Nat} {s : ByteArray}
@@ -345,7 +271,7 @@ theorem mulB_below (hT : TOK T) (hN : NumHandlers M) (hR : ownShapesB M T = true
 
 /-- From the guarded multiplication to the number runtime itself, and from the knot to the interpreter. -/
 theorem level_end (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : ownShapesB M T = true)
-    {fns : List (ByteArray × Nat × MFunc)} (hty : typedRC fns = true) (hsh : RcShapedN M T fns) (hno : NoBig fns)
+    {fns : List (ByteArray × Nat × MFunc)} (hty : typedRC fns = true) (hsh : RcShapedN M T fns) (_hno : NoBig fns)
     {s : ByteArray} (hs : sgRt s = none) {lo hi k : Nat} {m : MemoryState} (hst : ArStart lo hi m) {F fi n : Nat}
     (hf : OkOrFail (knotM (mulB (numMul M T F)) T fi fns n s #[] m) (RunArena lo hi k)) :
     OkOrFail (knotM (numMul M T F) T fi fns n s #[] m) fun r =>
@@ -364,7 +290,9 @@ theorem level_end (hT : TOK T) (hM : ArHandlers M T) (hN : NumHandlers M) (hR : 
     · rw [hr] at hu; cases hu
     refine .inr ⟨r, by rw [← he]; exact hr, ?_, hq, (knotM_r hkeep _ n _ _ _ _ hr hinv0).1.freed⟩
     obtain ⟨rt, hrt⟩ := knotM_nullary hbel hty hs hr
-    exact ((knotM_below hT hM hbel hty hsh hno fi n).dir _ [] rt #[] m r hrt trivial hr).1
+    have hK := knotM_below hT hM hbel
+      (fun a m r h hm => ⟨(mulB_ok h).2.nla hm, (mulB_ok h).2.depth⟩) hty hsh fi n
+    exact (nlaO_interp hK.1 hrt (a := #[]) trivial (ArStart.nla hst) hr).1
 
 /-- **One level**: a run of the knot over the number runtime, without a check of its results, fails, or it is
     the interpreter's run, returns the number and frees all memory of both allocators. -/

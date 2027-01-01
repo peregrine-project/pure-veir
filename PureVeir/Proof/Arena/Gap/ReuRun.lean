@@ -26,7 +26,7 @@ namespace PureVeir.Proof.RcMain.Live.Reu.Gap
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF PureVeir.Proof.Arena
 
 section
-variable {T : MTy → TypeAttr} {call : CallOracle} [OvfRt] [LiveB] [PadC]
+variable {T : MTy → TypeAttr} {call : CallOracle} [OvfRt] [LiveB] [PadC] [CntBound]
 
 /-- **`CallSpecCB` from the declaration theorem**: a declaration `f` with code (object parameters,
     distinct, no self tail call) and flags `fl`, compiled to `fn` and called through an oracle that
@@ -213,7 +213,7 @@ theorem app_free (h1 : (namesR dr ss Cs Bs).Nodup) :
   · exact (List.nodup_cons.1 h5).1 (sym_inj e ▸ List.mem_append_left _ (List.mem_map.2 ⟨f, hf, rfl⟩))
   · exact (List.nodup_cons.1 h5).1 (sym_inj e ▸ List.mem_append_right _ (List.mem_map.2 ⟨s, hs, rfl⟩))
 
-variable [OvfRt] [LiveB] [PadC]
+variable [OvfRt] [LiveB] [PadC] [CntBound]
 
 /-- The reset and reuse functions meet their specifications at every level of the knot. -/
 theorem exR_knot {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAttr}
@@ -251,7 +251,10 @@ theorem exR_knot {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAttr}
       exact knotP_succ_fn n1 n2 n3 n4 (hap s hs) (hlook s hs) a m
     refine ⟨fun f n M hsp => ?_, fun f t n hsp => ?_, fun t n hm => ?_⟩
     · obtain ⟨hm, rfl⟩ := spR_reset hsp
-      exact resetSpecC hT8 hT hT16 hTp fi fi (fuel + 2) hi hde hfree (fun a m => hs _ hm a m)
+      have hok := (hfr.sem _ hm).2
+      simp only [skOK, decide_eq_true_eq] at hok
+      exact resetSpecC hT8 hT hT16 hTp (maxFails_of_pad hal) fi fi (fuel + 1) hi hde hfree hok
+        (fun a m => hs _ hm a m)
     · obtain ⟨hm, rfl⟩ := spR_reuse hsp
       have hok := (hfr.sem _ hm).2
       simp only [skOK, Bool.and_eq_true, decide_eq_true_eq] at hok
@@ -262,7 +265,7 @@ theorem exR_knot {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAttr}
       obtain ⟨⟨⟨ht, hn⟩, h0⟩, hF⟩ := hok
       have hsp := reuseLitD_callSpecCB (R := rtR dr ss) (Pg := progR dr ss) (ci := RCB.reuseCI t n) (n := n)
         (Bf := costF (progR dr ss) (RCB.reuseName t n)) hT8 hT hT16 hTp fi hde hfree hal (fr := fuel)
-        (fun a m => hs _ hm a m) (fun ci0 os vs h1 h2 => ?_) h0 hn ht rfl rfl rfl
+        (fun a m => hs _ hm a m) (fun v vs h1 h2 => ?_) h0 hn ht rfl rfl rfl
       · rw [hF]
         refine ⟨fun K U G as Tx vs k m m₀ D hv hinv hgl hvl hln hrel has hbor hch hcl hbud hpre => ?_⟩
         refine hsp.spec K U G as Tx vs k m m₀ D hv hinv hgl hvl hln hrel has hbor hch hcl hbud ?_
@@ -279,19 +282,13 @@ theorem exR_knot {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAttr}
                 (fun u hu => (hvs u (List.mem_cons_of_mem _ hu)).sval) (by simpa using hvl) fun j h1 h2 => ?_
               have := hrel (j + 1) (by simpa using h1) (by simpa using h2)
               simpa using this
-            cases hvs v List.mem_cons_self with
-            | ctor ci os hlt _ _ _ =>
-              simp only [semF] at hw
-              split at hw
-              · rename_i hcn; exact ⟨ci, os, us, rfl, hcn, hlt, hus⟩
-              · cases hw
-            | num => cases hw
-            | pap => cases hw
-            | erased => cases hw
+            obtain ⟨_, _, he, hv0, -⟩ := semF_reuseD hw
+            cases he
+            exact ⟨v, us, rfl, (hvs v List.mem_cons_self).rarg hv0, hus⟩
       · refine ⟨0 + 4, ?_⟩
         rw [show RCB.reuseName (RCB.reuseCI t n).cidx n = skName (.reuseD t n) from rfl,
           callDecl_sem hsem (by simp [skArity, h2])]
-        simp [semF, h1, Res.ofOption]
+        simp [semF, h1.skArg, Res.ofOption]
 
 
 open Veir Veir.Data in
@@ -387,7 +384,7 @@ theorem callSpecCB_of_checkR {sg8 sg : IntegerType.Signedness} {T : MTy → Veir
             exact hax.2.2.reuseD t n hsm
         · intro g hg; exact ⟨rfl, rfl, by have := (hfr.clo g hg).2.2.1; omega⟩
       refine frag_of_own hS hdr.own n w [] _ _ _ [] (fun _ h => h) (fun _ h => by cases h)
-        (fun y _ t ht => by rw [tParams_find] at ht; split at ht <;> simp_all [TEnv.find]) (invP_decl rfl htl hdr.obj hdr.nodup hlen hvs)
+        (fun y _ t ht => by rw [tParams_find] at ht; split at ht <;> simp_all [TEnv.find]) (invP_decl htl hdr.obj hdr.nodup hlen hvs)
         (Dom.params (fun x h => by simp [TEnv.find] at h) (by simpa [declParams] using hlen.symm)) hcall'
         (Nat.le_of_eq hcost.symm)
   · intro n f hf ps rt hs
@@ -410,7 +407,7 @@ theorem rcMainR_live {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAtt
     {Cs Bs : List Name} (h : rcFragR dr ss F Yv Cs Bs = true) (hcomp : compBR dr ss = true)
     {root : Name} (hroot : root ∈ dr.map (·.name)) (har : arR dr ss root = 0)
     {n₀ k : Nat} (hrun : callDecl (progR dr ss) n₀ root [] = .ok (.num k))
-    (hcost : costF (progR dr ss) root [] < 2 ^ 32) {m : MemoryState} (hinv : HeapInv m)
+    (hcost : costF (progR dr ss) root [] < CntBound.W) {m : MemoryState} (hinv : HeapInv m)
     (hgl : GlobalsOK m) (hb : LiveB.on → m.objects.size ≤ LiveB.b) (n : Nat) :
     OkOrFail (knotP T fi (fueled (fuel + 4) (tableR dr ss Cs Bs)) n (sym (mangle (nameStr root))) #[] m)
       (fun r => k < 2 ^ 63 ∧ r.2 = #[.addr (.val ⟨UInt64.ofNat (2 * k + 1)⟩)] ∧
@@ -465,6 +462,7 @@ theorem knotW_noUB {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAttr}
     ∀ e, knotW T fi (fueled (fuel + 4) (tableR dr ss Cs Bs)) n (some c) (sym (mangle (nameStr root))) #[] m ≠
       .ub e := by
   letI : LiveB := ⟨False, 0⟩
+  letI : CntBound := ⟨2 ^ 32⟩
   letI : PadC := ⟨c, gapQ⟩
   letI : OvfRt := OvfRt.model
   have h2 : OkOrFail (knotW T fi (fueled (fuel + 4) (tableR dr ss Cs Bs)) n (some c)

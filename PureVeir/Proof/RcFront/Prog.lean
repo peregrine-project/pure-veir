@@ -21,10 +21,6 @@ open PureVeir.Proof.RcMain
 
 variable {e : FVarId} {root : Name} {ds : List (Decl .impure)}
 
-theorem natPrimsC_spec : ∀ f ∈ natPrimsC, specPrims.contains f = true := by
-  simp only [natPrimsC, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
-  and_intros <;> simp [specPrims]
-
 /-- A result of `evalDecl` that is a number is a result of `callDecl`. -/
 theorem callDecl_of_evalDecl {P : IProg} {n k : Nat} {f : Name}
     (h : evalDecl P n f = .ok (.num k)) : callDecl P (n + 1) f [] = .ok (.num k) := by
@@ -59,8 +55,8 @@ theorem callDecl_of_evalP (h : rcCheckB e root ds = true) {n k : Nat}
     simp only [IProg.ofDeclsP, primsP, natPrimsC_spec f (hb f hf hn), ite_true, progFull]
   refine callDecl_agree (S := (· ∈ reachD root ds)) (P := IProg.ofDeclsP ds) (Q := progFull ds)
     { decl := fun _ _ => rfl, prim := hp, closed := hA.closed,
-      res := fun f hf hn ar g hg vs w hw =>
-        hA.res f hf hn ar g (by rw [← hp f hf hn]; exact hg) vs w hw } G.root_in
+      res := fun f hf hn ar g hg vs w hvs hw =>
+        hA.res f hf hn ar g (by rw [← hp f hf hn]; exact hg) vs w hvs hw } G.root_in
     (callDecl_of_evalDecl hr)
 
 /-- **The budget of a run**: the bound on the references that `rcFront_interp` asks for. -/

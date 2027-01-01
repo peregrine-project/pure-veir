@@ -16,7 +16,7 @@ import Std.Data.String.ToNat
 token of a reset) it stores the header `RC.initWord t n (8 + 8 n)` and the `n` fields
 (`reuseLit_inplace`); on the token keeps the counting invariant with the object rewritten in
 place (`reuseLit_cheap`). `resetMLit n` is the function that `resetMFn P n (2 ^ n - 1)` emits
-(every field projected); on an object of count `1` it stores `m_other := 0` and returns the
+(every field projected) without the check of the header (`Header.lean`); on an object of count `1` it stores `m_other := 0` and returns the
 object (`resetMLit_unique`), and keeps the counting invariant with the object detached and its
 memory the token (`resetMLit_cheap`).
 -/
@@ -577,11 +577,6 @@ def resetMLit (n : Nat) : MFunc :=
            MOp.cast s!"v{8 + 3 * n}" "inttoptr" (MTy.i 64) MTy.ptr s!"c{7 + 3 * n}"]).toArray,
         term := MTerm.ret (s!"v{8 + 3 * n}", MTy.ptr) }] }
 
--- The emitter's output is the literal, for the field counts `n ≤ 8`.
-#guard (List.range 9).all fun n =>
-  match resetMFn { decl? := fun _ => none, prim? := fun _ => none } n (2 ^ n - 1) with
-  | .ok f => f == resetMLit n | .error _ => false
-
 /-- **The emitted masked reset on an object of count `1`**, every field projected, for every number
     of fields: the store of `m_other := 0`, and the object returned. -/
 theorem resetMLit_unique {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
@@ -866,15 +861,17 @@ def rmNext (b : Bool) (M : Nat) : List Nat → Nat → Nat
   | [], c => c
   | k :: ks, c => if M.testBit k = b then rmNext b M ks (c + 3) else rmNext b M ks c
 
-/-- The emitted `_rcb_resetm.n.M` (named `name`) for every mask `M`: the unique path decrements the
-    fields outside `M`, the shared path increments those in `M`. -/
-def resetMLitG (name : String) (n M : Nat) : MFunc :=
+/-- The reset `_rcb_resetm.n.M` (named `name`) for every mask `M`: the unique path decrements the
+    fields outside `M`, the shared path increments those in `M`. The count is compared with `q`; the
+    emitted function `resetMLitH` (`Header.lean`) also checks the number of fields, and its runs are
+    those of this function for `q = 1` and `q = 0`. -/
+def resetMLitG (name : String) (n M : Nat) (q : Int := 1) : MFunc :=
   let cu := rmNext false M (List.range n) 4
   let cs := rmNext true M (List.range n) (cu + 2)
   { name, params := [MTy.ptr], ret := MTy.ptr,
     blocks := [
       { label := "entry", args := [("x0", MTy.ptr)],
-        ops := #[MOp.load "v1" (MTy.i 32) "x0", MOp.const "c2" (MTy.i 32) 1,
+        ops := #[MOp.load "v1" (MTy.i 32) "x0", MOp.const "c2" (MTy.i 32) q,
                  MOp.icmp "v3" 0 (MTy.i 32) "v1" "c2"],
         term := MTerm.condBr "v3" "uniq" [] "shared" [] },
       { label := "uniq", args := [],
@@ -889,14 +886,8 @@ def resetMLitG (name : String) (n M : Nat) : MFunc :=
            MOp.cast s!"v{cs + 2}" "inttoptr" (MTy.i 64) MTy.ptr s!"c{cs + 1}"]).toArray,
         term := MTerm.ret (s!"v{cs + 2}", MTy.ptr) }] }
 
--- The emitter's output is the literal: the masked reset for `n ≤ 5` and every mask `M < 2 ^ n`, and
--- 6c8e09c's unmasked reset `resetFn` (the mask `0`) for `n ≤ 8`.
-#guard (List.range 6).all fun n => (List.range (2 ^ n)).all fun M =>
-  match resetMFn { decl? := fun _ => none, prim? := fun _ => none } n M with
-  | .ok f => f == resetMLitG (mangle (nameStr (RCB.resetMName n M))) n M | .error _ => false
-#guard (List.range 9).all fun n =>
-  match resetFn { decl? := fun _ => none, prim? := fun _ => none } n with
-  | .ok f => f == resetMLitG (mangle (nameStr (RCB.resetName n))) n 0 | .error _ => false
+-- `resetMLit` is the case in which every field is projected, for the field counts `n ≤ 8`.
+#guard (List.range 9).all fun n => resetMLitG (resetMLit n).name n (2 ^ n - 1) == resetMLit n
 
 /-! ## The token across the decrements of the unique path -/
 

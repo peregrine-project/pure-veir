@@ -23,9 +23,11 @@ as every rule keeps the variable relation.
 * `reuseD_step`: **the reuse in place with the old fields released, as a step of the invariant**.
 * `reuseLitD_spec_inplace`, `reuseLitD_spec_dec`: its two paths; `reuseLitD_runSpecV`,
   `reuseLitD_callSpecV`: **a callee of `CallSpecCV`**; `RCFragLV.reuseD`: **its fragment rule**.
-* `reuseFnD_eq`: the emitter `reuseFnD` (route option `rrd`) returns `reuseLitD t n` for every
-  shape; `reuseFnD_callSpecV`; `rrProg_decl_reuseD`; `RCFragLV.reuseD_route`: **the rule over the
-  program of the route with `rrd`** after the RC pass; `reuseLitD_inl_runSpecV`: after `inlineDec`.
+* `rrProg_decl_reuseD`; `RCFragLV.reuseD_route`: **the rule over the program of the route with
+  `rrd`** after the RC pass; `reuseLitD_inl_runSpecV`: after `inlineDec`.
+
+The emitted function also checks the number of fields in the header: `HeaderD.lean` (`reuseFnD_eq`,
+`reuseFnD_callSpecV`).
 -/
 
 @[expose] public section
@@ -161,8 +163,8 @@ theorem reuseD_step {R : RtCtx} [NoKinds R] {U s t G₁ : List CEnt} {m m₁ m�
 
 /-- **The emitted reuse that releases the old fields** `_rcb_reuse.t.n(x0 = x, x1, …, xn)`: the
     checked reuse `reuseLitC t n` with the decrements of the fields of `x0` at the start of its
-    in-place block (`resetTLit` for the tag `t`). -/
-def reuseLitD (t n : Nat) : MFunc :=
+    in-place block (`resetTLit` for the tag `t`). The count is compared with `q` (`reuseChkOps`). -/
+def reuseLitD (t n : Nat) (q : Int := 1) : MFunc :=
   { name := mangle (nameStr (RCB.reuseName t n)), params := List.replicate (n + 1) MTy.ptr,
     ret := MTy.ptr,
     blocks := [
@@ -172,7 +174,7 @@ def reuseLitD (t n : Nat) : MFunc :=
                  MOp.binop s!"v{n + 3}" "and" (MTy.i 64) s!"v{n + 1}" s!"c{n + 2}",
                  MOp.icmp s!"v{n + 4}" 0 (MTy.i 64) s!"v{n + 3}" s!"c{n + 2}"],
         term := MTerm.condBr s!"v{n + 4}" "fresh" [] "chk" [] },
-      { label := "chk", args := [], ops := reuseChkOps.toArray,
+      { label := "chk", args := [], ops := (reuseChkOps q).toArray,
         term := MTerm.condBr s!"k{3}" "inplace" [] "decf" [] },
       { label := "inplace", args := [],
         ops := (rmOps "pg_dec" false 0 (List.range n) (4 * n + 10) ++
@@ -684,69 +686,6 @@ theorem rrProg_decl_reuseD {P : IProg} {roots : List Name} {t n : Nat}
     have := List.find?_some hf
     rw [hp s this]
     rfl
-
--- The kernel check of the five blocks needs more than the default heartbeats.
-set_option maxHeartbeats 4000000 in
-/-- **The emitted reuse that releases the old fields is `reuseLitD`**, for every tag and number of
-    fields. -/
-theorem reuseFnD_eq (P : PureVeir.Impure.IProg) (t n : Nat) :
-    reuseFnD P t n = .ok (reuseLitD t n) := by
-  unfold reuseFnD runFn
-  simp only [ReaderT.run_bind, StateT.run_bind, g_fresh_run, g_emit_run, g_constI_run,
-    g_terminate_run, g_startBlock_run, except_ok_bind, g_mapM_fresh_run, loop_fill_run,
-    List.length_range, g_modifyOps_run]
-  simp only [Nat.reduceAdd, x0_str, ReaderT.run_pure, StateT.run_pure, zipIdx_xs0, fill_fold0]
-  simp only [pure, Except.pure, except_ok_bind]
-  have e7 : 1 + n + 1 + 1 + 1 + 1 + 1 + n = 2 * n + 6 := by omega
-  have e6 : 1 + n + 1 + 1 + 1 + 1 + 1 = n + 6 := by omega
-  have e5 : 1 + n + 1 + 1 + 1 + 1 = n + 5 := by omega
-  have e4 : 1 + n + 1 + 1 + 1 = n + 4 := by omega
-  have e3 : 1 + n + 1 + 1 = n + 3 := by omega
-  have e2 : 1 + n + 1 = n + 2 := by omega
-  have e1 : 1 + n = n + 1 := by omega
-  have f3 : 2 * n + 6 + 1 + 1 + 1 = 2 * n + 9 := by omega
-  have f2 : 2 * n + 6 + 1 + 1 = 2 * n + 8 := by omega
-  have f1 : 2 * n + 6 + 1 = 2 * n + 7 := by omega
-  simp only [e7]
-  simp only [e6]
-  simp only [e5]
-  simp only [e4]
-  simp only [e3]
-  simp only [e2]
-  simp only [e1]
-  simp only [f3]
-  simp only [f2]
-  simp only [f1]
-  simp only [decFieldsOps_eq, push_mid]
-  simp only [reuseLitD, reuseChkOps, reuseFill, reuseHW, x0_str, k1_str, k2_str, k3_str, k4_str,
-    Except.ok.injEq, MFunc.mk.injEq, true_and, push_append4, List.map_map,
-    ← List.range_eq_range']
-  refine ⟨by simp only [Function.comp_def]; rw [List.map_const', List.length_range], ?_⟩
-  rfl
-
-
-/-- **The function that `reuseFnD` emits is a callee of `CallSpecCV`.** -/
-theorem reuseFnD_callSpecV {sg8 sg : IntegerType.Signedness}
-    (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
-    {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
-    {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi : Nat)
-    (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fi + 6) decFnLit args m)
-    (hfree : ∀ args m, call (sym "pg_free") args m = pgFreeModel args m)
-    (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a m)
-    {R : RtCtx} [NoKinds R] {Pg P : IProg} {ci : CtorInfo} {n fr : Nat} {fn : MFunc}
-    (hfn : reuseFnD P ci.cidx n = .ok fn)
-    (hre : ∀ args m, call (sym (mangle (nameStr (RCB.reuseName ci.cidx n)))) args m =
-      runFuncCFG T call (fr + 4) fn args m)
-    (hdecl : ∀ (v0 : IVal) (vs : List IVal), vs.length = n →
-      ∃ kn, callDecl Pg kn (RCB.reuseName ci.cidx n) (v0 :: vs) = .ok (.ctor ci vs []))
-    (hn : 0 < n) (hn256 : n < 256) (hci : ci.cidx < 245) (hcn : ci.size = n) (hus : ci.usize = 0)
-    (hss : ci.ssize = 0) :
-    CallSpecCV R Pg call (RCB.reuseName ci.cidx n) (n + 1) (fun _ => 0)
-      (fun vs => ∃ (ci0 : CtorInfo) (os vs' : List IVal), vs = .ctor ci0 os [] :: vs' ∧
-        ci0.size = n ∧ ci0.cidx < 245 ∧ RCVals vs') := by
-  rw [reuseFnD_eq] at hfn
-  cases hfn
-  exact reuseLitD_callSpecV hT8 hT hT16 hTp fi hdec hfree hcall hre hdecl hn hn256 hci hcn hus hss
 
 /-- **The fragment rule of the reuse that releases the old fields over the program of the route
     with `rrd`**: `RCB.rrProg P roots false true` followed by the RC pass, for a reuse shape of the

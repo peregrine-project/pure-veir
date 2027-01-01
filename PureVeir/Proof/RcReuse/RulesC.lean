@@ -19,7 +19,7 @@ namespace PureVeir.Proof.RcMain.Live.Reu
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [LiveB] [BorB]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [LiveB] [BorB] [CntBound]
 
 /-- **The partial-application rule under the counted heap**: `let y := pap f xs; init y` (the
     pass's counted header store) for a declaration `f` with more parameters than `xs`, the
@@ -84,7 +84,7 @@ theorem sim_pap_cntJ (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a m)
       ListRel (VarAddr env regs₀) xs Lxs ∧ ListRel (VarAddr env regs₀) O L' ∧
       ListRel (VarAddr env regs₀) V Bw ∧ CountViewD (U.map CEnt.a) D m₀ m₁ ∧ HeapInv m₀ ∧
       VS R M (xs ++ O) V W env ρ regs₀ K G m₀ ∧ CHeap K U m₁ G (Lxs ++ (L' ++ Tx)) ∧
-      CClosed G (Lxs ++ (L' ++ Tx)) ∧ total G (Lxs ++ (L' ++ Tx)) + B < 2 ^ 32 ∧
+      CClosed G (Lxs ++ (L' ++ Tx)) ∧ total G (Lxs ++ (L' ++ Tx)) + B < CntBound.W ∧
       (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (Lxs ++ (L' ++ Tx)) ++ G.flatMap CEnt.ws)
     let Mid : String → Nat → Regs → MemoryState → Prop := fun r n regs m => ∃ qs : List Pointer,
       (n₀ ≤ n ∧ OldName n r ∧ AgreeBelow n₀ regs₀ regs ∧
@@ -219,7 +219,7 @@ theorem sim_pap_cntJ (hcall : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a m)
           (listRel_imp_mem hLO fun z hz p h => h.let (hyO' z hz) hnb hag'),
         listRel_imp_mem hV fun z hz p h => h.let (hyV' z hz) hnb hag',
         m₀', _, e :: G, K, hv'', hinv', hvsn, hch', hcl', ?_, ?_⟩
-      · change total (e :: G) (P.address.toNat :: (L' ++ Tx)) + (B - 1) < 2 ^ 32
+      · change total (e :: G) (P.address.toNat :: (L' ++ Tx)) + (B - 1) < CntBound.W
         rw [htot]; omega
       · intro p hp
         rcases hBw p hp with h1 | h1
@@ -286,7 +286,7 @@ theorem sim_app_cntJR {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U 
         VS R M O V' W env ρ regs₀ K G' m₀' ∧
         CountViewD (U'.map CEnt.a) D' m₀' m ∧ HeapInv m₀' ∧ RObj R m₀' w p ∧
         CHeap K U' m G' (p :: (L' ++ Tx)) ∧ CClosed G' (p :: (L' ++ Tx)) ∧
-        total G' (p :: (L' ++ Tx)) + Bk < 2 ^ 32
+        total G' (p :: (L' ++ Tx)) + Bk < CntBound.W
     refine CTripleJ.bind (Q' := fun bs r n regs m => Mid r n regs m) (fun bs => ?_) fun r => ?_
     · rw [hval]
       refine Triple.of_run_eq (genLet_fvar1 hN env h (.fvar x)) ?_

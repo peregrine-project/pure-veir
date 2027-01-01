@@ -1,6 +1,7 @@
 module
 
 public import PureVeir.Proof.RcReuse.Fill
+public import PureVeir.Proof.ReuseInv.HeaderD
 import all Veir.Interpreter.Memory.Allocation
 import all Veir.Interpreter.Memory
 import all Veir.Data.LLVM.Int.Basic
@@ -10,9 +11,9 @@ import all Lean.Compiler.LCNF.Basic
 # The emitted reset over the heap with tokens
 
 `ResetSpecC` is the specification of `_rcb_resetm.n.M` (and of `_rcb_reset.n`, the mask `0`): on an object
-`g` with `n` fields that the running code owns, the reference to `g` is released and the fields in the mask
-`M` become owned; the result is the box `0`, or `g`'s cell as a new token. `resetSpecC` proves it for the
-emitted functions.
+`g` that the running code owns, the reference to `g` is released and the fields in the mask
+`M` become owned; the result is the box `0`, or `g`'s cell as a new token. `g` may have another number of fields than `n`;
+then, and on a box, the result is the box `0`. `resetSpecC` proves it for the emitted functions.
 -/
 
 @[expose] public section
@@ -21,8 +22,35 @@ namespace PureVeir.Proof.RcMain.Live.Reu
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
-variable {T : MTy → TypeAttr} {call : CallOracle} [LiveB] {K : List CEnt}
+theorem RArg.firstClass {n M : Nat} {v : IVal} (h : RArg n M v) : IVal.FirstClass v := by
+  rcases h with ⟨ci, os, rfl, -, -⟩ | ⟨k, rfl, -, -⟩ <;> trivial
 
+/-- **An address related to an argument of a reset** is a box, or a counted constructor object with the fields in the
+    mask. -/
+theorem rarg_shape {R : RtCtx} [NoKinds R] {U G : List CEnt} {m m₀ : MemoryState} {D Tk : List Nat}
+    (hv : CountViewD (U.map CEnt.a) D m₀ m) (hh : PureVeir.Proof.CHeap U m G Tk) (hcl : CClosed G Tk)
+    {a n M : Nat} {v : IVal} (h0 : RArg n M v) (ha : a ∈ Tk) (hr : RObj R m₀ v a) :
+    (a % 2 = 1 ∧ MaskOK n M 0) ∨ ∃ g ∈ G, ∃ tg, a = g.a ∧ CObj m g (refs G Tk g.a) ∧
+      BytesVal m (g.a + 7) 1 tg ∧ tg < 245 ∧ MaskOK n M g.ws.length := by
+  rcases h0 with ⟨ci, os, rfl, htag, hM⟩ | ⟨k, rfl, hk, hM⟩
+  · rw [RObj_ctorN] at hr
+    rcases hr with ⟨-, -, -, rfl, -, -, rfl⟩ | ⟨hhd, -, hlen, -, -⟩
+    · exact .inl ⟨by unfold boxWord; omega, hM⟩
+    · have heven := hhd.2.2.2
+      obtain ⟨e, he, rfl⟩ := List.mem_map.mp ((hcl _ (List.mem_append_left _ ha)).resolve_left (by omega))
+      have heU := hh.sub e he
+      have hc : CObj m e (refs G Tk e.a) := (hh.obj e he).cObj_of_header hv hh.udisj heU hhd (by omega)
+      have hwl : e.ws.length = ci.size := hc.len_eq hv hh.udisj heU hhd
+      exact .inr ⟨e, he, ci.cidx, rfl, hc, (hh.obj e he).tag_of_header hv hh.udisj heU hhd, htag,
+        by rw [hwl, ← hlen]; exact hM⟩
+  · rw [RObj] at hr
+    rcases hr with ⟨-, rfl⟩ | ⟨h, -⟩
+    · exact .inl ⟨by unfold boxWord; omega, hM⟩
+    · omega
+
+variable {T : MTy → TypeAttr} {call : CallOracle} [LiveB] [CntBound] {K : List CEnt}
+
+omit [CntBound] in
 /-- **The decrements of the fields of an object `g` that left the heap.** -/
 theorem dec_loopX {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
@@ -91,13 +119,13 @@ theorem dec_loopX {sg8 sg : IntegerType.Signedness}
 
 /-- **The increments of the fields in the mask**, on the path of a shared object. -/
 theorem inc_loopX {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
-    {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi : Nat)
+    {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (hmx : MaxFails call) (fi : Nat)
     (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
     {X : List Nat} {U G : List CEnt} {g : CEnt} (hg : g ∈ G) (M : Nat) {tg : Nat} (h245 : tg ≠ 245) :
     ∀ (ks : List Nat) (c : Nat) (regs : Regs) (m : MemoryState) (L : List Nat),
-      (∀ k ∈ ks, k < g.ws.length) → regs "x0" = some (.addr (.val ⟨UInt64.ofNat g.a⟩)) →
+      (∀ k ∈ ks, M.testBit k = true → k < g.ws.length) → regs "x0" = some (.addr (.val ⟨UInt64.ofNat g.a⟩)) →
       CHeapX K X U m G L → BytesVal m (g.a + 7) 1 tg → CClosed G L →
-      total G L + (selK g M true ks).length < 2 ^ 32 →
+      total G L + (selK g M true ks).length < CntBound.W →
       OkOrFail (execOps T call (rmOps "pg_inc" true M ks c) (regs, m)) fun r =>
         r.1 "x0" = regs "x0" ∧ CHeapX K X U r.2 G ((selK g M true ks).reverse ++ L) ∧
           CClosed G ((selK g M true ks).reverse ++ L) ∧ DFrame G m r.2
@@ -105,10 +133,10 @@ theorem inc_loopX {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integer
     simp only [rmOps, execOps_nil, selK, List.filterMap_nil, List.reverse_nil, List.nil_append]
     exact .ok ⟨rfl, h, hcl, DFrame.refl G m⟩
   | k :: ks, c, regs, m, L, hks, hx, h, htg, hcl, hb => by
-    have hk := hks k (by simp)
-    have hks' : ∀ k ∈ ks, k < g.ws.length := fun k' hk' => hks k' (by simp [hk'])
+    have hks' : ∀ k ∈ ks, M.testBit k = true → k < g.ws.length := fun k' hk' => hks k' (by simp [hk'])
     by_cases hbit : M.testBit k = true
-    · have hsel : selK g M true (k :: ks) = g.ws[k] :: selK g M true ks := by
+    · have hk := hks k (by simp) hbit
+      have hsel : selK g M true (k :: ks) = g.ws[k] :: selK g M true ks := by
         simp [selK, hbit, List.getElem?_eq_getElem hk]
       rw [hsel] at hb ⊢
       simp only [rmOps, hbit, ite_true]
@@ -123,8 +151,7 @@ theorem inc_loopX {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integer
       have hg' := gep_field g.a k (by omega)
       have hp : g.ws[k] ∈ L ++ G.flatMap CEnt.ws :=
         List.mem_append_right _ (List.mem_flatMap.mpr ⟨g, hg, List.getElem_mem hk⟩)
-      obtain ⟨m', hcall, hch', hfr⟩ := incCall_spec hT fi hinc h hcl (.inr hp)
-        (by simp at hb; omega) hwl
+      have hcall := incCall_spec hT hmx fi hinc h hcl (.inr hp) hwl
       let regs1 := ((regs.set s!"a{c}" (.addr (.val (ptrAt (g.a + 8 + 8 * k))))).set
         s!"v{c + 1}" (.addr (.val ⟨UInt64.ofNat g.ws[k]⟩))).set s!"v{c + 2}"
           (.addr (.val ⟨UInt64.ofNat g.ws[k]⟩))
@@ -132,20 +159,28 @@ theorem inc_loopX {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integer
         simp only [regs1]
         rw [Regs.set_other _ _ (Ne.symm (v_ne_x0 _)), Regs.set_other _ _ (Ne.symm (v_ne_x0 _)),
           Regs.set_other _ _ (Ne.symm (a_ne_x0 _))]
-      have hstep : execOps T call [MOp.gep s!"a{c}" "x0" ((8 + 8 * k : Nat) : Int),
+      have hstep : OkOrFail (execOps T call [MOp.gep s!"a{c}" "x0" ((8 + 8 * k : Nat) : Int),
           MOp.load s!"v{c + 1}" MTy.ptr s!"a{c}",
-          MOp.call s!"v{c + 2}" MTy.ptr "pg_inc" [(s!"v{c + 1}", MTy.ptr)]] (regs, m) =
-            .ok (regs1, m') := by
+          MOp.call s!"v{c + 2}" MTy.ptr "pg_inc" [(s!"v{c + 1}", MTy.ptr)]] (regs, m)) fun r =>
+            r.1 = regs1 ∧ CHeapX K X U r.2 G (g.ws[k] :: L) ∧ DFrame G m r.2 := by
         simp only [execOps_cons, execOp, hx, hg', Interp.bind_ok, Regs.set_same, hL,
           Interp.pure_eq, List.mapM_cons, List.mapM_nil, Option.pure_def, Option.bind_eq_bind,
           Option.bind_some]
-        rw [hcall]
-        rfl
-      rw [hstep, Interp.bind_ok]
+        have hnil : ∀ x : Interp (Regs × MemoryState), (x >>= execOps T call []) = x := fun x => by
+          cases x <;> rfl
+        rw [hnil]
+        refine OkOrFail.bind hcall ?_
+        rintro r ⟨hr2, hch', hfr⟩
+        rw [hr2]
+        exact OkOrFail.ok ⟨rfl, hch', hfr⟩
       have hcl' : CClosed G (g.ws[k] :: L) := hcl.cons_field hg (List.getElem_mem hk)
-      have hb' : total G (g.ws[k] :: L) + (selK g M true ks).length < 2 ^ 32 := by
+      have hb' : total G (g.ws[k] :: L) + (selK g M true ks).length < CntBound.W := by
         rw [total_cons]; simp at hb; omega
-      refine (inc_loopX hT hTp fi hinc hg M h245 ks (c + 3) regs1 m' (g.ws[k] :: L) hks'
+      refine OkOrFail.bind hstep ?_
+      rintro ⟨regs2, m'⟩ ⟨hr1, hch', hfr⟩
+      simp only at hr1 hch' hfr
+      subst hr1
+      refine (inc_loopX hT hTp hmx fi hinc hg M h245 ks (c + 3) regs1 m' (g.ws[k] :: L) hks'
         (hx1.trans hx) hch' (h.toCHeap.tag_frame hg hfr htg) hcl' hb').mono ?_
       rintro r ⟨h1, h2, h3, h5⟩
       simp only [List.reverse_cons, List.append_assoc, List.singleton_append]
@@ -153,8 +188,9 @@ theorem inc_loopX {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integer
     · have hsel : selK g M true (k :: ks) = selK g M true ks := by simp [selK, hbit]
       rw [hsel] at hb ⊢
       simp only [rmOps, hbit]
-      exact inc_loopX hT hTp fi hinc hg M h245 ks c regs m L hks' hx h htg hcl hb
+      exact inc_loopX hT hTp hmx fi hinc hg M h245 ks c regs m L hks' hx h htg hcl hb
 
+omit [CntBound] in
 /-- The run of the emitted reset on an object of count one, up to the last store. -/
 theorem resetLit_unique {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
@@ -244,20 +280,20 @@ theorem resetLit_unique {sg8 sg : IntegerType.Signedness}
     subst hv
     exact OkOrFail.ok ⟨rfl, m', m2, G', rfl, h1', h2', h3', h4', h5'⟩
 
-/-- The run of the emitted reset on a shared object. -/
+/-- The run of the emitted reset on a shared object, or on an object of another size (`q = 0`). -/
 theorem resetLit_shared {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
-    {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi fd : Nat)
+    {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (hmx : MaxFails call) (fi fd : Nat)
     (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
     (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fd + 6) decFnLit args m)
     (hfree : ∀ args m, call (sym "pg_free") args m = pgFreeModel args m)
     (name : String) (n M : Nat) {U G : List CEnt} {m : MemoryState} {Tk : List Nat} {g : CEnt}
     (h : CHeap K U m G (g.a :: Tk)) (hg : g ∈ G) (hcl : CClosed G (g.a :: Tk))
     {tg : Nat} (htg : BytesVal m (g.a + 7) 1 tg) (h245 : tg ≠ 245)
-    (hb : total G (g.a :: Tk) + (selK g M true (List.range n)).length < 2 ^ 32) (hn : g.ws.length = n)
-    (h2 : refs G (g.a :: Tk) g.a ≠ 1) (f : Nat) :
-    OkOrFail (runFuncCFG T call (f + 2) (resetMLitG name n M) #[.addr (.val ⟨UInt64.ofNat g.a⟩)] m)
+    (hb : total G (g.a :: Tk) + (selK g M true (List.range n)).length < CntBound.W) (hn : MaskOK n M g.ws.length)
+    {q : Nat} (hq : q < 2 ^ 32) (h2 : refs G (g.a :: Tk) g.a ≠ q) (f : Nat) :
+    OkOrFail (runFuncCFG T call (f + 2) (resetMLitG name n M (q : Int)) #[.addr (.val ⟨UInt64.ofNat g.a⟩)] m)
       fun r => r.2 = #[.addr (.val (ptrAt 1))] ∧ ∃ m₁ G', r.1 = m₁.popFrame m.depth ∧
         G'.Sublist G ∧ CHeap K U m₁ G' (selK g M true (List.range n) ++ Tk) ∧ DFrame G m m₁ := by
   have hc := h.obj g hg
@@ -275,15 +311,10 @@ theorem resetLit_shared {sg8 sg : IntegerType.Signedness}
   simp only [runFuncCFG, resetMLitG, bindArgs, Option.map, runFrom,
     execOps_cons, execOp, Regs.set_same, hL, Interp.bind_ok, Interp.pure_eq]
   have hicmp : (LLVM.Int.val (BitVec.ofNat 32 (refs G (g.a :: Tk) g.a))).icmp
-      (LLVM.Int.val (BitVec.ofInt 32 1)) LLVM.IntPred.eq = LLVM.Int.val 0#1 := by
-    have hne : BitVec.ofNat 32 (refs G (g.a :: Tk) g.a) ≠ BitVec.ofInt 32 1 := by
-      intro he
-      have := congrArg BitVec.toNat he
-      simp only [BitVec.toNat_ofNat, BitVec.ofInt_ofNat] at this
-      rw [Nat.mod_eq_of_lt hr32] at this
-      exact h2 (by simpa using this)
-    have hbf : (BitVec.ofNat 32 (refs G (g.a :: Tk) g.a) == BitVec.ofInt 32 1) = false := by
-      simpa using hne
+      (LLVM.Int.val (BitVec.ofInt 32 (q : Int))) LLVM.IntPred.eq = LLVM.Int.val 0#1 := by
+    have hbf : (BitVec.ofNat 32 (refs G (g.a :: Tk) g.a) == BitVec.ofInt 32 (q : Int)) = false := by
+      rw [beq_eq_false_iff_ne, BitVec.ofInt_natCast]
+      exact fun he => h2 ((bvOfNat_iff hr32 hq).1 he)
     simp only [LLVM.Int.icmp, LLVM.IntPred.eval, Id.run, hbf]
     rfl
   have h01 : ((0#1 : BitVec 1) = 1) = False := by decide
@@ -293,11 +324,11 @@ theorem resetLit_shared {sg8 sg : IntegerType.Signedness}
   rw [execOps_append]
   let regsS : Regs := (((Regs.set (fun _ => none) "x0" (.addr (.val ⟨UInt64.ofNat g.a⟩))).set "v1"
     (.int 32 (.val (BitVec.ofNat 32 (refs G (g.a :: Tk) g.a))))).set "c2"
-      (.int 32 (.val (BitVec.ofInt 32 1)))).set "v3" (.int 1 (.val 0#1))
+      (.int 32 (.val (BitVec.ofInt 32 (q : Int))))).set "v3" (.int 1 (.val 0#1))
   have hxS : regsS "x0" = some (.addr (.val ⟨UInt64.ofNat g.a⟩)) := by simp [regsS, regs_set_apply]
-  have hloop := inc_loopX (call := call) hT hTp fi hinc hg M h245 (List.range n)
+  have hloop := inc_loopX (call := call) hT hTp hmx fi hinc hg M h245 (List.range n)
     (rmNext false M (List.range n) 4 + 2) regsS ({ m with depth := m.depth + 1 } : MemoryState)
-    (g.a :: Tk) (fun k hk => by simp at hk; omega) hxS hd htg hcl hb
+    (g.a :: Tk) (fun k hk => hn k (by simpa using hk)) hxS hd htg hcl hb
   let P : MemoryState → Prop := fun m₁ => ∃ G', G'.Sublist G ∧
     CHeap K U m₁ G' (selK g M true (List.range n) ++ Tk) ∧ DFrame G m m₁
   refine OkOrFail.bind (Q := fun p : RuntimeValue × MemoryState => p.1 = .addr (.val (ptrAt 1)) ∧
@@ -339,50 +370,67 @@ theorem resetLit_shared {sg8 sg : IntegerType.Signedness}
 def TokRes (K : List CEnt) (n p : Nat) (K' : List CEnt) : Prop :=
   (p = 1 ∧ K' = K) ∨ ∃ g, p = g.a ∧ K' = g :: K ∧ 8 + 8 * n ≤ g.s
 
-/-- **The specification of a reset** `f` of `n` fields with the mask `M`. -/
+/-- **The specification of a reset** `f` of `n` fields with the mask `M`: the argument `a` is a box or an object of any
+    size that has the fields in the mask (`RShape`). -/
 structure ResetSpecC (call : CallOracle) (f : Name) (n M : Nat) : Prop where
-  spec : ∀ (K U G : List CEnt) (g : CEnt) (Tk : List Nat) (k tg : Nat) (m m₀ : MemoryState) (D : List Nat),
-    CountViewD (U.map CEnt.a) D m₀ m → HeapInv m₀ → CHeap K U m G (g.a :: Tk) → CClosed G (g.a :: Tk) →
-    g ∈ G → BytesVal m (g.a + 7) 1 tg → tg ≠ 245 → g.ws.length = n →
-    total G (g.a :: Tk) + ((selK g M true (List.range n)).length + k) < 2 ^ 32 →
-    OkOrFail (call (sym (mangle (nameStr f))) #[.addr (.val ⟨UInt64.ofNat g.a⟩)] m)
+  spec : ∀ (K U G : List CEnt) (a : Nat) (Lz Tk : List Nat) (k : Nat) (m m₀ : MemoryState) (D : List Nat),
+    CountViewD (U.map CEnt.a) D m₀ m → HeapInv m₀ → CHeap K U m G (a :: Tk) → CClosed G (a :: Tk) →
+    a < 2 ^ 64 → RShape G m a n M Lz → total G (a :: Tk) + (Lz.length + k) < CntBound.W →
+    OkOrFail (call (sym (mangle (nameStr f))) #[.addr (.val ⟨UInt64.ofNat a⟩)] m)
       fun r => ∃ p, r.2 = #[.addr (.val ⟨UInt64.ofNat p⟩)] ∧ p < 2 ^ 64 ∧
         ∃ (U' : List CEnt) (m₀' : MemoryState) (D' : List Nat) (G' K' : List CEnt),
           TokRes K n p K' ∧ CountViewD (U'.map CEnt.a) D' m₀' r.1 ∧ HeapInv m₀' ∧
-          Keep G (selK g M true (List.range n) ++ Tk) m₀ G' m₀' ∧
-          CHeap K' U' r.1 G' (selK g M true (List.range n) ++ Tk) ∧
-          CClosed G' (selK g M true (List.range n) ++ Tk) ∧
-          total G' (selK g M true (List.range n) ++ Tk) + k < 2 ^ 32
+          Keep G (Lz ++ Tk) m₀ G' m₀' ∧ CHeap K' U' r.1 G' (Lz ++ Tk) ∧ CClosed G' (Lz ++ Tk) ∧
+          total G' (Lz ++ Tk) + k < CntBound.W
 
 /-- **The emitted reset meets its specification**, for every number of fields and mask. -/
 theorem resetSpecC {sg8 sg : IntegerType.Signedness}
     (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩) (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
     {sg16 : IntegerType.Signedness} (hT16 : (T (.i 16)).val = .integerType ⟨16, sg16⟩)
-    {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (fi fd fr : Nat)
+    {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa) (hmx : MaxFails call) (fi fd fr : Nat)
     (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
     (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fd + 6) decFnLit args m)
     (hfree : ∀ args m, call (sym "pg_free") args m = pgFreeModel args m)
-    {f : Name} {name : String} {n M : Nat}
+    {f : Name} {name : String} {n M : Nat} (hn256 : n < 256)
     {call' : CallOracle} (hf : ∀ args m, call' (sym (mangle (nameStr f))) args m =
-      runFuncCFG T call (fr + 2) (resetMLitG name n M) args m) : ResetSpecC call' f n M := by
-  refine ⟨fun K U G g Tk k tg m m₀ D hv hinv h hcl hg htg h245 hn hb => ?_⟩
+      runFuncCFG T call (fr + 3) (resetMLitH name n M) args m) : ResetSpecC call' f n M := by
+  refine ⟨fun K U G a Lz Tk k m m₀ D hv hinv h hcl hlt hsh hb => ?_⟩
   rw [hf]
+  rcases hsh with ⟨hodd, rfl⟩ | ⟨g, hg, tg, rfl, htg, h245, hM, rfl⟩
+  · -- a box
+    rw [resetMLitH_odd name n M hlt hodd m (fr + 1)]
+    have hch : CHeap K U ({ m with depth := m.depth + 1 } : MemoryState) G Tk :=
+      (h.drop (h.not_mem_of_odd hodd)).frame (DFrame.depth [] m _) (by simp) (by simp)
+    have hcl' : CClosed G ([] ++ Tk) := CClosed.part hcl (fun e he => he) hch h.sub
+      fun p hp => List.mem_append_left _ (List.mem_cons_of_mem _ hp)
+    have hv₁ := hv.depth (m.depth + 1)
+    exact OkOrFail.ok ⟨1, rfl, by decide, U, m₀.popFrame m.depth, D, G, K, .inl ⟨rfl, rfl⟩, hv₁.popFrame _,
+      heapInv_popFrame hinv _, ((Keep.refl _ _ m₀).sub (fun a ha => ha) (fun e he => he) h.nodup
+        (fun e he => (h.obj e he).even) hcl').ext hv₁ (fun e he => ⟨_, hch.obj e he⟩) (extends_popFrame _ _),
+      hch.frame (DFrame.popFrame [] _ _) (by simp) (by simp), hcl', by
+        simp only [total, List.length_cons, List.length_nil, List.nil_append] at hb ⊢; omega⟩
   have hgU := h.sub g hg
-  have hlt : g.a < 2 ^ 64 := by have := (h.obj g hg).lt; omega
+  have hcg := (h.obj g hg).cObj_of_tag htg (by omega)
+  have hrun := resetMLitH_run (call := call) hT8 hT name M hn256 (by have := hcg.lt; omega) hcg.ne0 hcg.even m
+    (hcg.obj.scalarAt (Nat.le_refl _) (by have := hcg.size; omega) hcg.count) hcg.sizeAt
+    (by rw [refs_cons_self]; omega) fr
+  refine hrun.okOrFail ?_
   have hTsub : ∀ p ∈ selK g M true (List.range n) ++ Tk, p ∈ (g.a :: Tk) ++ G.flatMap CEnt.ws := fun p hp => by
     rcases List.mem_append.mp hp with hp | hp
     · exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨g, hg, mem_selK hp⟩)
     · exact List.mem_append_left _ (List.mem_cons_of_mem _ hp)
   have htot : ∀ G' : List CEnt, G'.Sublist G →
-      total G' (selK g M true (List.range n) ++ Tk) + k < 2 ^ 32 := fun G' hs => by
+      total G' (selK g M true (List.range n) ++ Tk) + k < CntBound.W := fun G' hs => by
     have := sum_length_sublist hs
     simp only [total, List.length_cons, List.length_append] at hb ⊢; omega
-  by_cases h1 : refs G (g.a :: Tk) g.a = 1
-  · have hgG : ∀ e ∈ G, (e.a = g.a → e = g) := fun e he ha => eq_of_nodup_a h.nodup he hg ha
+  by_cases hs1 : g.ws.length = n ∧ refs G (g.a :: Tk) g.a = 1
+  · obtain ⟨hn, h1⟩ := hs1
+    rw [if_pos hn]
+    have hgG : ∀ e ∈ G, (e.a = g.a → e = g) := fun e he ha => eq_of_nodup_a h.nodup he hg ha
     obtain ⟨s, t, rfl⟩ := List.append_of_mem hg
     obtain ⟨-, -, -, hne⟩ := h.detach h1
     have hst : (s ++ t).Sublist (s ++ g :: t) := (List.sublist_cons_self g t).append_left s
-    refine (resetLit_unique hT8 hT hT16 hTp fd hdec hfree name n M h h1 htg h245 hn fr).mono ?_
+    refine (resetLit_unique hT8 hT hT16 hTp fd hdec hfree name n M h h1 htg (by omega) hn fr).mono ?_
     rintro r ⟨hr, m', m₁, G', hpop, hsub, hch, hfr, hc, hs⟩
     obtain ⟨D₁, hv₁⟩ := hv.ofDFrame hfr fun e he => List.mem_map.mpr ⟨e, h.sub e (hst.subset he), rfl⟩
     have hsub' := hsub.trans hst
@@ -398,8 +446,14 @@ theorem resetSpecC {sg8 sg : IntegerType.Signedness}
     · have := hc.size; rw [hn] at this; exact this
     · exact (hk0.trans hk fun a ha => List.mem_append_left _ ha).ext hv'
         (fun e he => ⟨_, hch'.obj e he⟩) (extends_popFrame _ _)
-  · refine (resetLit_shared hT8 hT hT16 hTp fi fd hinc hdec hfree name n M h hg hcl htg h245
-      (by omega) hn h1 fr).mono ?_
+  · have hqi : (if g.ws.length = n then 1 else 0 : Int) = ((if g.ws.length = n then 1 else 0 : Nat) : Int) := by
+      split <;> rfl
+    rw [hqi]
+    refine (resetLit_shared hT8 hT hT16 hTp hmx fi fd hinc hdec hfree name n M h hg hcl htg (by omega)
+      (by omega) hM (by split <;> decide) (by
+        split
+        · rename_i hn; exact fun h1 => hs1 ⟨hn, h1⟩
+        · rw [refs_cons_self]; omega) fr).mono ?_
     rintro r ⟨hr, m₁, G', hpop, hsub, hch, hfr⟩
     obtain ⟨D₁, hv₁⟩ := hv.ofDFrame hfr fun e he => List.mem_map.mpr ⟨e, h.sub e he, rfl⟩
     have hcl' := CClosed.part hcl (fun e he => hsub.subset he) hch h.sub hTsub

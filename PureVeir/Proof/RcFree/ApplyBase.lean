@@ -112,7 +112,7 @@ theorem incCall_frames [RankM] {sg : IntegerType.Signedness} (hT : (T (.i 32)).v
     · obtain ⟨c, hcn, hk⟩ := hc.num_of_loose htg
       obtain ⟨rfl, -⟩ := hk.eq_zero fun h => htg (.inl h)
       have hcs := hcn.size
-      have hr2 := incFnLit_zero (T := T) (call := call) hT ⟨UInt64.ofNat g.a⟩ m (fi + 1)
+      have hr2 := incFnLit_zero (T := T) (call := call) hT ⟨UInt64.ofNat g.a⟩ m fi
         (by rw [hP]; exact hc.even) (by rw [hP]; exact hc.ne0)
         (by rw [hP]; exact hc.obj.scalarAt (by omega) (by omega) hcn.count)
       rw [← hinc, hrun] at hr2
@@ -127,6 +127,75 @@ theorem incCall_frames [RankM] {sg : IntegerType.Signedness} (hT : (T (.i 32)).v
     rw [hP] at hso
     rw [← hinc, hrun] at hrun'
     cases hrun'
+    refine ⟨?_, rfl, fun b hb hd => ?_⟩
+    · simp only [MemoryState.popFrame, hso.objects]
+    · have he := hc.even
+      rcases hd with hd | hd
+      · omega
+      · exact hso.bytes b hb hd
+
+/-- **`pg_inc` keeps the caller's frame, or fails**: `incCall_frames` with no bound on the references. -/
+theorem incCall_frames_chk [RankM] {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    (hmx : MaxFails call)
+    (fi : Nat) (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
+    {U G : List CEnt} {m : MemoryState} {Tk : List Nat} {p : Nat} (h : CHeapX X U m G Tk)
+    (hcl : CClosed G Tk) (hp : p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws) (hlt : p < 2 ^ 64) :
+    (∃ op, call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m = .fail op) ∨
+    ∃ m', call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m =
+        .ok (m', #[.addr (.val ⟨UInt64.ofNat p⟩)]) ∧ CHeapX X U m' G (p :: Tk) ∧ DFrame G m m' ∧
+      m'.objects = m.objects.map (fun o => if o.frame = some (m.depth + 1) then { o with live := false } else o) ∧
+      m'.depth = m.depth ∧
+      (∀ b, b < 2 ^ 64 → (p % 2 = 1 ∨ b < p ∨ p + 4 ≤ b) →
+        m'.byte (UInt64.ofNat b) = m.byte (UInt64.ofNat b)) := by
+  rcases incCall_chk hT hmx fi hinc h hcl hp hlt with hf | ⟨⟨m', rs⟩, hrun, hrs, hch', hfr⟩
+  · exact .inl hf
+  simp only at hrs hch' hfr
+  subst hrs
+  refine .inr ⟨m', hrun, hch', hfr, ?_⟩
+  have hP : (⟨UInt64.ofNat p⟩ : Pointer).address.toNat = p := UInt64.toNat_ofNat_of_lt hlt
+  have hodd : p % 2 = 1 ∨ p ∈ G.map CEnt.a := by
+    rcases hp with hp | hp
+    · exact .inl hp
+    · exact hcl p hp
+  rcases hodd with hodd | hmem
+  · have hr2 := incFnLit_box (T := T) (call := call) ⟨UInt64.ofNat p⟩ m (fi + 2) (by rw [hP]; exact hodd)
+    rw [← hinc] at hr2
+    rw [hr2] at hrun
+    cases hrun
+    exact ⟨rfl, rfl, fun _ _ _ => rfl⟩
+  · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hmem
+    have hc := h.obj g hg
+    have hpos : 1 ≤ refs G Tk g.a := by
+      rcases hp with hp | hp
+      · have := hc.even; omega
+      · unfold refs
+        rcases List.mem_append.mp hp with hp | hp
+        · have := List.count_pos_iff.mpr hp; omega
+        · obtain ⟨e, he, hpe⟩ := List.mem_flatMap.mp hp
+          have := nat_le_sum_of_mem (List.mem_map.mpr ⟨e, he, rfl⟩ : e.ws.count g.a ∈ G.map fun e => e.ws.count g.a)
+          have := List.count_pos_iff.mpr hpe; omega
+    by_cases htg : Tight g
+    rotate_left
+    · obtain ⟨c, hcn, hk⟩ := hc.num_of_loose htg
+      obtain ⟨rfl, -⟩ := hk.eq_zero fun h => htg (.inl h)
+      have hcs := hcn.size
+      have hr2 := incFnLit_zero (T := T) (call := call) hT ⟨UInt64.ofNat g.a⟩ m fi
+        (by rw [hP]; exact hc.even) (by rw [hP]; exact hc.ne0)
+        (by rw [hP]; exact hc.obj.scalarAt (by omega) (by omega) hcn.count)
+      rw [← hinc, hrun] at hr2
+      cases hr2
+      exact ⟨rfl, rfl, fun _ _ _ => rfl⟩
+    obtain ⟨k, hk⟩ : ∃ k, refs G Tk g.a = k + 1 := ⟨refs G Tk g.a - 1, by omega⟩
+    have hgs := hc.size
+    have hcnt : ScalarAt m g.a 4 (k + 1) := hc.obj.scalarAt (by omega) (by omega) (hk ▸ hc.count htg)
+    have hchk := incFnLit_count_chk (T := T) hT hmx ⟨UInt64.ofNat g.a⟩ m fi
+      (by rw [hP]; exact hc.even) (by rw [hP]; exact hc.ne0) (by rw [hP]; exact hcnt)
+    rw [← hinc, hrun] at hchk
+    rcases hchk with ⟨op, hop⟩ | ⟨r, hr, -, m'', hr', -, hso⟩
+    · cases hop
+    cases hr
+    cases hr'
+    rw [hP] at hso
     refine ⟨?_, rfl, fun b hb hd => ?_⟩
     · simp only [MemoryState.popFrame, hso.objects]
     · have he := hc.even

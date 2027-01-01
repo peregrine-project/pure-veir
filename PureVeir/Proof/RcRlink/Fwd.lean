@@ -113,7 +113,7 @@ theorem mapM_len {ρ : IEnv} : ∀ {as : List (Arg .impure)} {vs : List IVal},
 
 /-- What the induction says of code, calls and applications at the fuel `n`. -/
 structure Fwd (ds dr : List (Decl .impure)) (ss : List Sk) (n : Nat) : Prop where
-  code : ∀ Γ T cr ρ ρ' c c' w b, CF ds dr ss Γ T cr c c' → ES ds dr ss ρ ρ' → GOK Γ T ρ' →
+  code : ∀ {J : Crd} Γ T cr ρ ρ' c c' w b, CF ds dr ss J Γ T cr c c' → ES ds dr ss J ρ ρ' → GOK Γ T ρ' →
     evalCodeS (progC ds) n ρ c = .ok (w, b) →
       ∃ w', VS ds dr ss w w' ∧ EvC (progR dr ss) ρ' c' w' (b + 2 * cr)
   call : ∀ f vs vs' w b, NameOK ds dr ss f → VSl ds dr ss vs vs' →
@@ -123,8 +123,8 @@ structure Fwd (ds dr : List (Decl .impure)) (ss : List Sk) (n : Nat) : Prop wher
 
 /-- The value of a `let`. -/
 theorem fwd_let (hP : FSim ds dr ss) {n : Nat} (ih : ∀ m, m < n → Fwd ds dr ss m) {Γ : Szs}
-    {T : List FVarId} {ρ ρ' : IEnv} {l : LetValue .impure} {d' : LetDecl .impure}
-    (hl : LF ds dr ss Γ T l d'.value) (he : ES ds dr ss ρ ρ') (hG : GOK Γ T ρ') {u : IVal} {b : Nat}
+    {T : List FVarId} {J : Crd} {ρ ρ' : IEnv} {l : LetValue .impure} {d' : LetDecl .impure}
+    (hl : LF ds dr ss Γ T l d'.value) (hJ : ∀ x ∈ RC.letVars l, J x = 0) (he : ES ds dr ss J ρ ρ') (hG : GOK Γ T ρ') {u : IVal} {b : Nat}
     (hu : evalLetS (progC ds) n ρ l = .ok (u, b)) :
     ∃ u', VS ds dr ss u u' ∧ EvL (progR dr ss) ρ' d' u' b := by
   cases n with
@@ -140,7 +140,7 @@ theorem fwd_let (hP : FSim ds dr ss) {n : Nat} (ih : ∀ m, m < n → Fwd ds dr 
       split at hu
       · rename_i v hv
         cases hu
-        obtain ⟨u', h1, h2⟩ := he.look hx hr
+        obtain ⟨u', h1, h2⟩ := he.look hx (hJ _ (List.mem_singleton.2 rfl)) hr
         cases h2 with
         | ctor _ ci' _ os' hci hsz hlen hos =>
           have hi : i < os'.length := by rw [← hlen]; exact (List.getElem?_eq_some_iff.1 hv).1
@@ -167,7 +167,7 @@ theorem fwd_let (hP : FSim ds dr ss) {n : Nat} (ih : ∀ m, m < n → Fwd ds dr 
     split at hu
     · rename_i hl
       cases hu
-      obtain ⟨vs', h1, h2⟩ := he.args ha hvs
+      obtain ⟨vs', h1, h2⟩ := he.args ha (fun x hx => hJ x (mem_argsVars hx)) hvs
       have hl' : (vs'.length == ci.size) = true := by rw [← listRel_length h2]; exact hl
       refine ⟨.ctor ci vs' [], .ctor ci ci vs vs' rfl rfl (listRel_length h2) h2.get,
         from_succ 0 fun M _ => ?_⟩
@@ -181,7 +181,7 @@ theorem fwd_let (hP : FSim ds dr ss) {n : Nat} (ih : ∀ m, m < n → Fwd ds dr 
     split at hu
     · rename_i hl
       cases hu
-      obtain ⟨vs', h1, h2⟩ := he.args ha hvs
+      obtain ⟨vs', h1, h2⟩ := he.args ha (fun x hx => hJ x (mem_argsVars hx)) hvs
       obtain ⟨tv, htv⟩ := hG.tok w hw
       have hl' : vs'.length = ci.size := by rw [← listRel_length h2]; exact beq_iff_eq.1 hl
       have hav : argVals ρ' args' = .ok (tv :: vs') := by
@@ -202,10 +202,11 @@ theorem fwd_let (hP : FSim ds dr ss) {n : Nat} (ih : ∀ m, m < n → Fwd ds dr 
     split at hu
     · rename_i hl
       cases hu
-      obtain ⟨vs', h1, h2⟩ := he.args ha hvs
-      obtain ⟨ci1, os1, sc1, hx1, hx2⟩ := hG.obj _ hx
+      obtain ⟨vs', h1, h2⟩ := he.args ha (fun x hx => hJ x (mem_argsVars hx)) hvs
+      obtain ⟨v1, hx1, hx2⟩ := hG.obj _ hx
+      have hx2 : skArg 0 0 v1 = true := hx2
       have hl' : vs'.length = ci.size := by rw [← listRel_length h2]; exact beq_iff_eq.1 hl
-      have hav : argVals ρ' args' = .ok (.ctor ci1 os1 sc1 :: vs') := by
+      have hav : argVals ρ' args' = .ok (v1 :: vs') := by
         simp only [argVals, hargs, List.mapM_cons, argVal, hx1, h1]; rfl
       have hsz : args'.size = args.size + 1 := by
         rw [← Array.length_toList, hargs, List.length_cons, Array.length_toList]
@@ -222,13 +223,13 @@ theorem fwd_let (hP : FSim ds dr ss) {n : Nat} (ih : ∀ m, m < n → Fwd ds dr 
     obtain ⟨vs, hvs, hu⟩ := bind_ok_inv hu
     obtain ⟨⟨r, b'⟩, hr, hu⟩ := bind_ok_inv hu
     cases hu
-    obtain ⟨vs', h1, h2⟩ := he.args ha hvs
+    obtain ⟨vs', h1, h2⟩ := he.args ha (fun x hx => hJ x (mem_argsVars hx)) hvs
     obtain ⟨u', h3, h4⟩ := ihm.call f vs vs' _ _ hf h2 hr
     exact ⟨u', h3, evL_fap hdv h1 h4⟩
   | pap f args ha hf =>
     simp only [evalLetS] at hu
     obtain ⟨vs, hvs, hu⟩ := bind_ok_inv hu
-    obtain ⟨vs', h1, h2⟩ := he.args ha hvs
+    obtain ⟨vs', h1, h2⟩ := he.args ha (fun x hx => hJ x (mem_argsVars hx)) hvs
     obtain ⟨d1, d2, b1, b2, e1, e2, -, -, -, e3, -⟩ := hP.decl f hf
     simp only [IProg.arity?, e1] at hu
     split at hu
@@ -241,14 +242,16 @@ theorem fwd_let (hP : FSim ds dr ss) {n : Nat} (ih : ∀ m, m < n → Fwd ds dr 
         by simp only [costLet, hdv]; exact Nat.le_refl _⟩
     · cases hu
   | app h args hh ha =>
+    have hJ0 := hJ h List.mem_cons_self
+    have hJ : ∀ x ∈ RC.argsVars args, J x = 0 := fun x hx => hJ x (List.mem_cons_of_mem _ hx)
     simp only [evalLetS] at hu
     obtain ⟨vs, hvs, hu⟩ := bind_ok_inv hu
-    obtain ⟨vs', h1, h2⟩ := he.args ha hvs
+    obtain ⟨vs', h1, h2⟩ := he.args ha (fun x hx => hJ x (mem_argsVars hx)) hvs
     split at hu
     · rename_i vh hr
       obtain ⟨⟨r, b'⟩, hr', hu⟩ := bind_ok_inv hu
       cases hu
-      obtain ⟨v', h3, h4⟩ := he.look hh hr
+      obtain ⟨v', h3, h4⟩ := he.look hh hJ0 hr
       obtain ⟨u', h5, m, h6⟩ := ihm.app vh v' vs vs' _ _ h4 h2 hr'
       refine ⟨u', h5, from_succ m fun M hM => ?_⟩
       obtain ⟨h7, h8⟩ := h6 M hM
@@ -266,43 +269,41 @@ theorem fwd_let (hP : FSim ds dr ss) {n : Nat} (ih : ∀ m, m < n → Fwd ds dr 
 
 /-- Code. -/
 theorem fwd_code (hP : FSim ds dr ss) {n : Nat} (ih : ∀ m, m < n + 1 → Fwd ds dr ss m) {Γ : Szs}
-    {T : List FVarId} {cr : Nat} {c c' : Code .impure} (hc : CF ds dr ss Γ T cr c c') :
-    ∀ {ρ ρ' : IEnv} {w : IVal} {b : Nat}, ES ds dr ss ρ ρ' → GOK Γ T ρ' →
+    {T : List FVarId} {J : Crd} {cr : Nat} {c c' : Code .impure} (hc : CF ds dr ss J Γ T cr c c') :
+    ∀ {ρ ρ' : IEnv} {w : IVal} {b : Nat}, ES ds dr ss J ρ ρ' → GOK Γ T ρ' →
       evalCodeS (progC ds) (n + 1) ρ c = .ok (w, b) →
         ∃ w', VS ds dr ss w w' ∧ EvC (progR dr ss) ρ' c' w' (b + 2 * cr) := by
   have ihn := ih n (Nat.lt_succ_self n)
   induction hc with
-  | ret Γ T cr x hx =>
+  | ret Γ T cr x hx hJ =>
     intro ρ ρ' w b he hG hev
     simp only [evalCodeS] at hev
     split at hev
     · rename_i v hv
       cases hev
-      obtain ⟨v', h1, h2⟩ := he.look hx hv
+      obtain ⟨v', h1, h2⟩ := he.look hx hJ hv
       refine ⟨v', h2, from_succ 0 fun M _ => ?_⟩
       exact ⟨by simp only [evalCode, h1]; rfl, by rw [costCode_return]; exact Nat.zero_le _⟩
     · cases hev
-  | jmp Γ T cr j args hj ha =>
+  | jmp Γ T cr j args hj ha hJ hcr =>
     intro ρ ρ' w b he hG hev
     simp only [evalCodeS] at hev
     obtain ⟨vs, hvs, hev⟩ := bind_ok_inv hev
-    obtain ⟨vs', h1, h2⟩ := he.args ha hvs
+    obtain ⟨vs', h1, h2⟩ := he.args ha (fun x hx => hJ x (mem_argsVars hx)) hvs
     have h1' : argVals ρ' args = .ok vs' := h1
     split at hev
     · rename_i ρ₁ ps b₁ hr
-      obtain ⟨u, h3, h4⟩ := he.look hj hr
+      obtain ⟨J₁, ρ₁', b₁', Γ₁, T₁, m₁, h3, h5, hG₁, hn, h6, hm⟩ := he.lookJ hj hr
       split at hev
       · rename_i hl
         obtain ⟨⟨r, b'⟩, hr', hev⟩ := bind_ok_inv hev
         cases hev
-        cases h4 with
-        | jp _ ρ₁' _ _ b₁' Γ₁ T₁ h5 hG₁ hn h6 =>
-          obtain ⟨w', h7, m, h8⟩ := ihn.code _ _ _ _ _ _ _ _ _ h6 (h5.params h2) (hG₁.params hn) hr'
-          refine ⟨w', h7, from_succ m fun M hM => ?_⟩
-          obtain ⟨h9, h10⟩ := h8 M hM
-          have hl' : (ps.length == vs'.length) = true := by rw [← listRel_length h2]; exact hl
-          refine ⟨by simp only [evalCode, h1', bind, Res.bind, h3, hl', ite_true, h9], ?_⟩
-          simp only [costCode, h1', h3, hl', ite_true]; omega
+        obtain ⟨w', h7, m, h8⟩ := ihn.code _ _ _ _ _ _ _ _ _ h6 (h5.params (beq_iff_eq.1 hl) h2) (hG₁.params hn) hr'
+        refine ⟨w', h7, from_succ m fun M hM => ?_⟩
+        obtain ⟨h9, h10⟩ := h8 M hM
+        have hl' : (ps.length == vs'.length) = true := by rw [← listRel_length h2]; exact hl
+        refine ⟨by simp only [evalCode, h1', bind, Res.bind, h3, hl', ite_true, h9], ?_⟩
+        simp only [costCode, h1', h3, hl', ite_true]; omega
       · cases hev
     · cases hev
   | inc Γ T cr c x N cc pp k' h hk ihk =>
@@ -315,10 +316,10 @@ theorem fwd_code (hP : FSim ds dr ss) {n : Nat} (ih : ∀ m, m < n + 1 → Fwd d
     obtain ⟨w', h1, m, h2⟩ := ihk he hG hev
     refine ⟨w', h1, from_succ m fun M hM => ?_⟩
     simp only [evalCode, costCode]; exact h2 M hM
-  | tok Γ Γ' T cr c d' k' x N Mk args hd hv hargs hsem hx hΓ hk ihk =>
+  | tok Γ Γ' T cr c d' k' x N Mk args hd hv hargs hsem hx hxM hΓ hk ihk =>
     intro ρ ρ' w b he hG hev
-    obtain ⟨ci1, os1, sc1, hx1, hx2⟩ := hG.obj _ hx
-    have hav : argVals ρ' args = .ok [.ctor ci1 os1 sc1] := by
+    obtain ⟨v1, hx1, hx2⟩ := hG.reset hx hxM
+    have hav : argVals ρ' args = .ok [v1] := by
       simp only [argVals, hargs, List.mapM_cons, List.mapM_nil, argVal, hx1]; rfl
     have hsz : args.size = 1 := by rw [← Array.length_toList, hargs]; rfl
     have hL := evL_fap hv hav (evD_sem hsem (w := .erased) rfl (by simp only [semF]; exact ite_eq_left hx2))
@@ -327,58 +328,52 @@ theorem fwd_code (hP : FSim ds dr ss) {n : Nat} (ih : ∀ m, m < n + 1 → Fwd d
     have e : b + 2 * (cr + 1) = args.size + skArity (.reset N Mk) + (b + 2 * cr) := by
       simp only [skArity]; omega
     rw [e]; exact evC_let hL h2
-  | «let» Γ Γ' T cr d d' k k' hd hl hΓ hk ihk =>
+  | «let» Γ Γ' T cr d d' k k' hd hl hJ hΓ hk ihk =>
     intro ρ ρ' w b he hG hev
     simp only [evalCodeS] at hev
     obtain ⟨⟨u, b1⟩, hu, hev⟩ := bind_ok_inv hev
     obtain ⟨⟨r, b2⟩, hr, hev⟩ := bind_ok_inv hev
     cases hev
-    obtain ⟨u', h1, h2⟩ := fwd_let hP (fun m hm => ih m (by omega)) hl he hG hu
-    obtain ⟨w', h3, h4⟩ := ihn.code _ _ _ _ _ _ _ _ _ hk (.val ρ ρ' d.fvarId u u' he h1) (hG.cons hΓ) hr
+    obtain ⟨u', h1, h2⟩ := fwd_let hP (fun m hm => ih m (by omega)) hl hJ he hG hu
+    obtain ⟨w', h3, h4⟩ := ihn.code _ _ _ _ _ _ _ _ _ hk (.val ρ ρ' d.fvarId u u' he h1)
+      (hG.letK he hl hJ hu hΓ) hr
     refine ⟨w', h3, ?_⟩
     rw [Nat.add_assoc]
     exact evC_let h2 (by rw [hd]; exact h4)
-  | jp Γ Γb Γk T cr d d' k k' hd hps hΓb hΓk hb hk ihb ihk =>
+  | jp Γ Γb Γk T cr mb d d' k k' hd hps hΓb hΓk hb hk ihb ihk =>
     intro ρ ρ' w b he hG hev
     simp only [evalCodeS] at hev
     have hGb : GOK Γb T ρ' := ⟨fun q hq => hG.obj q (hΓb q hq).1, hG.tok⟩
     obtain ⟨w', h1, m, h2⟩ := ihn.code _ _ _ _ _ _ _ _ _ hk
-      (.val ρ ρ' d.fvarId _ _ he (.jp ρ ρ' (jpParams d) _ _ Γb T he hGb (fun q hq => (hΓb q hq).2) hb))
+      (.jp ρ ρ' d.fvarId (jpParams d) _ _ Γb T mb he hGb (fun q hq => (hΓb q hq).2) hb)
       (hG.cons hΓk) hev
     refine ⟨w', h1, from_succ m fun M hM => ?_⟩
     simp only [evalCode, costCode, hd, hps]; exact h2 M hM
-  | cases Γ T cr cs cs' Γs crs hdi hx htag hΓ halt ihalt =>
+  | cases Γ T cr cs cs' Γs crs hdi hx hJ htag hΓ halt ihalt =>
     intro ρ ρ' w b he hG hev
     simp only [evalCodeS] at hev
     split at hev
     · rename_i v hv
       split at hev
       · rename_i a ha
-        split at hev
-        · rename_i hsz
-          obtain ⟨⟨r, b'⟩, hr, hev⟩ := bind_ok_inv hev
-          cases hev
-          obtain ⟨v', h1, h2⟩ := he.look hx hv
-          obtain ⟨t, ht, hal⟩ := Option.bind_eq_some_iff.1 ha
-          obtain ⟨i, a', q1, q2, q3⟩ := altOf_sim htag hal
-          obtain ⟨g1, g2⟩ := hΓ i a q1
-          have hGi : GOK (Γs i) T ρ' := by
-            refine ⟨fun q hq => ?_, hG.tok⟩
-            rcases g1 q hq with hq | ⟨hne, rfl⟩
-            · exact hG.obj q hq
-            · simp only [szOK, Bool.or_eq_true, beq_iff_eq, hne, false_or] at hsz
-              cases h2 with
-              | ctor ci ci' os os' _ hs _ _ =>
-                exact ⟨ci', os', [], h1, by rw [hs]; exact beq_iff_eq.1 hsz⟩
-              | _ => cases hsz
-          obtain ⟨w', h3, m, h4⟩ := ihn.code _ _ _ _ _ _ _ _ _ (halt i a a' q1 q2) he hGi hr
-          refine ⟨w', h3, from_succ m fun M hM => ?_⟩
-          obtain ⟨h5, h6⟩ := h4 M hM
-          have ht' : (IEnv.find? ρ' cs'.discr).bind tagOf = some t := by
-            rw [hdi, h1]; simp only [Option.bind_some]; rw [h2.tag]; exact ht
-          refine ⟨by simp only [evalCode, ht', altOf_code, q3, Option.map_some, h5], ?_⟩
-          simp only [costCode, ht', altOf_code, q3, Option.map_some]; omega
-        · cases hev
+        obtain ⟨⟨r, b'⟩, hr, hev⟩ := bind_ok_inv hev
+        cases hev
+        obtain ⟨v', h1, h2⟩ := he.look hx hJ hv
+        obtain ⟨t, ht, hal⟩ := Option.bind_eq_some_iff.1 ha
+        obtain ⟨i, a', q1, q2, q3⟩ := altOf_sim htag hal
+        obtain ⟨g1, g2⟩ := hΓ i a q1
+        have hGi : GOK (Γs i) T ρ' := by
+          refine ⟨fun q hq => ?_, hG.tok⟩
+          rcases g1 q hq with hq | ⟨hne, rfl⟩
+          · exact hG.obj q hq
+          · exact ⟨v', h1, .alt h2 ht hal hne⟩
+        obtain ⟨w', h3, m, h4⟩ := ihn.code _ _ _ _ _ _ _ _ _ (halt i a a' q1 q2) he hGi hr
+        refine ⟨w', h3, from_succ m fun M hM => ?_⟩
+        obtain ⟨h5, h6⟩ := h4 M hM
+        have ht' : (IEnv.find? ρ' cs'.discr).bind tagOf = some t := by
+          rw [hdi, h1]; simp only [Option.bind_some]; rw [h2.tag]; exact ht
+        refine ⟨by simp only [evalCode, ht', altOf_code, q3, Option.map_some, h5], ?_⟩
+        simp only [costCode, ht', altOf_code, q3, Option.map_some]; omega
       · cases hev
     · cases hev
 
@@ -390,7 +385,7 @@ theorem fwd (hP : FSim ds dr ss) : ∀ n, Fwd ds dr ss n := by
   cases n with
   | zero =>
     refine ⟨?_, ?_, ?_⟩
-    · intro _ _ _ _ _ _ _ _ _ _ _ _ h; simp [evalCodeS] at h
+    · intro _ _ _ _ _ _ _ _ _ _ _ _ _ h; simp [evalCodeS] at h
     · intro _ _ _ _ _ _ _ h; simp [callDeclS] at h
     · intro _ _ _ _ _ _ _ _ h; simp [applyValS] at h
   | succ n =>
@@ -402,7 +397,7 @@ theorem fwd (hP : FSim ds dr ss) : ∀ n, Fwd ds dr ss n := by
         simp only [callDeclS, e1, e3] at hev
         split at hev
         · rename_i hl
-          obtain ⟨w', h1, m, h2⟩ := ihn.code _ _ _ _ _ _ _ _ _ e7 (ES.nil.params hvs)
+          obtain ⟨w', h1, m, h2⟩ := ihn.code _ _ _ _ _ _ _ _ _ e7 (ES.call hl hvs)
             (GOK.params (Γ := []) (T := []) (ρ' := [])
               ⟨fun q hq => (by cases hq), fun q hq => (by cases hq)⟩ fun q hq => (by cases hq)) hev
           refine ⟨w', h1, from_succ m fun M hM => ?_⟩

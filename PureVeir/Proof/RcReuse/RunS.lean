@@ -11,7 +11,7 @@ public import PureVeir.Proof.RcReuse.LinkB
 program returns some value (`hret`). `rcMainRSE_num_freed_emit`: the same for a source before the
 substitution `subD` of erased arguments.
 
-`hret` cannot be omitted (`PureVeirTest/RcReuse/LinkEx.lean`). The bound `hcost` is on the counted program.
+`hret` follows from the source for a program that passes the check `fwdB` (`RcRlink/Fwd.lean`, `RcRlink/FrontS.lean`).
 -/
 
 @[expose] public section
@@ -35,7 +35,7 @@ theorem rcMainRS_num_freed_emit [OvfRt] {sg8 sg : IntegerType.Signedness} {T : M
     (har : arR dr ss root = 0)
     {n₀ k : Nat} (hsrc : callDecl (progC ds) n₀ root [] = .ok (.num k))
     (hret : ∃ n₁ w, callDecl (progR dr ss) n₁ root [] = .ok w)
-    (hcost : costF (progR dr ss) root [] < 2 ^ 32) {m : MemoryState} (hinv : HeapInv m)
+    {m : MemoryState} (hinv : HeapInv m)
     (hgl : GlobalsOK m) (hnla : NLA m) (n : Nat) :
     OkOrFail (knotRCN T fi (inlFns (fueled (fuel + 4) (tableR dr ss Cs Bs))) n
         (sym (mangle (nameStr root))) #[] m)
@@ -43,7 +43,7 @@ theorem rcMainRS_num_freed_emit [OvfRt] {sg8 sg : IntegerType.Signedness} {T : M
         m.objects.size ≤ i → o.frame = none → o.live = false) := by
   obtain ⟨n₁, w, hw⟩ := hret
   exact rcMainR_num_freed_emit hT8 hT hT16 hT64 hTp fi fuel h hcomp hinl hbig hroot har
-    (callDecl_link (simProgB_sound hsim) hrs hsrc hw) hcost hinv hgl hnla n
+    (callDecl_link (simProgB_sound hsim) hrs hsrc hw) hinv hgl hnla n
 
 /-- **The same for a source with erased arguments** (`subD`). -/
 theorem rcMainRSE_num_freed_emit [OvfRt] {e : FVarId} {sg8 sg : IntegerType.Signedness} {T : MTy → Veir.TypeAttr}
@@ -60,13 +60,13 @@ theorem rcMainRSE_num_freed_emit [OvfRt] {e : FVarId} {sg8 sg : IntegerType.Sign
     (har : arR dr ss root = 0)
     {n₀ k : Nat} (hsrc : callDecl (progC ds) n₀ root [] = .ok (.num k))
     (hret : ∃ n₁ w, callDecl (progR dr ss) n₁ root [] = .ok w)
-    (hcost : costF (progR dr ss) root [] < 2 ^ 32) {m : MemoryState} (hinv : HeapInv m)
+    {m : MemoryState} (hinv : HeapInv m)
     (hgl : GlobalsOK m) (hnla : NLA m) (n : Nat) :
     OkOrFail (knotRCN T fi (inlFns (fueled (fuel + 4) (tableR dr ss Cs Bs))) n
         (sym (mangle (nameStr root))) #[] m)
       (fun r => RunNum k r ∧ ∀ (i : Nat) (o : MemoryObject), r.1.objects[i]? = some o →
         m.objects.size ≤ i → o.frame = none → o.live = false) :=
   rcMainRS_num_freed_emit hT8 hT hT16 hT64 hTp fi fuel fl hsim h hcomp hinl hbig hrs hroot har
-    (callDecl_subD hok hsrc) hret hcost hinv hgl hnla n
+    (callDecl_subD hok hsrc) hret hinv hgl hnla n
 
 end PureVeir.Proof.RcMain.Live.Reu

@@ -80,6 +80,14 @@ def NatFnAll1N (N : NatRep) (f : Ext) (op : Nat → Nat) : Prop :=
     OkOrFail (f #[.addr (.val p)] m) fun r =>
       RtAlloc m r.1 ∧ ∃ p' : Pointer, r.2 = #[.addr (.val p')] ∧ NatObj N r.1 p'.address.toNat (op a)
 
+/-- `NatFnN` on the memories with `NLA`. -/
+def NatFnNN (N : NatRep) (f : Ext) (ar : Nat) (op : List Nat → Nat) : Prop :=
+  ∀ (m : MemoryState) (xs : List (Pointer × Nat)), HeapInv m → NLA m → xs.length = ar →
+    (∀ x ∈ xs, NatObj N m x.1.address.toNat x.2) →
+    OkOrFail (f (linkArgs xs).toArray m) fun r =>
+      RtAlloc m r.1 ∧ ∃ p' : Pointer, r.2 = #[.addr (.val p')] ∧
+        NatObj N r.1 p'.address.toNat (op (xs.map (·.2)))
+
 /-- `NatCmp2` on the memories with `NLA`. -/
 def NatCmp2N (N : NatRep) (f : Ext) (rel : Nat → Nat → Bool) : Prop :=
   ∀ (m : MemoryState) (p q : Pointer) (a b : Nat), HeapInv m → NLA m →
@@ -120,6 +128,23 @@ theorem natFnAll1_guard {N : NatRep} {f : Ext} {op : Nat → Nat} :
     NatFnAll1 N (guardExt f) op ↔ NatFnAll1N N f op :=
   ⟨fun h m p a hi hn ha => okOrFail_guard.mp (h m p a hi ha) hn,
     fun h m p a hi ha => okOrFail_guard.mpr fun hn => h m p a hi hn ha⟩
+
+theorem natFnN_guard {N : NatRep} {f : Ext} {ar : Nat} {op : List Nat → Nat} :
+    NatFnN N (guardExt f) ar op ↔ NatFnNN N f ar op :=
+  ⟨fun h m xs hi hn hl hx => okOrFail_guard.mp (h m xs hi hl hx) hn,
+    fun h m xs hi hl hx => okOrFail_guard.mpr fun hn => h m xs hi hn hl hx⟩
+
+theorem natFnNN_two {N : NatRep} {f : Ext} {op : List Nat → Nat} :
+    NatFnNN N f 2 op ↔ NatFnAllN N f fun a b => op [a, b] :=
+  natFnN_guard.symm.trans (natFnN_two.trans natFnAll_guard)
+
+theorem natFnNN_one {N : NatRep} {f : Ext} {op : List Nat → Nat} :
+    NatFnNN N f 1 op ↔ NatFnAll1N N f fun a => op [a] :=
+  natFnN_guard.symm.trans (natFnN_one.trans natFnAll1_guard)
+
+/-- A function that always fails is allowed. -/
+theorem natFnNN_fail {N : NatRep} {f : Ext} {ar : Nat} {op : List Nat → Nat}
+    (h : ∀ a m, ∃ e, f a m = .fail e) : NatFnNN N f ar op := fun _ _ _ _ _ _ => .inl (h _ _)
 
 theorem natCmp2_guard{N : NatRep} {f : Ext} {rel : Nat → Nat → Bool} :
     NatCmp2 N (guardExt f) rel ↔ NatCmp2N N f rel :=
@@ -165,10 +190,20 @@ structure RtFieldsNLA (N : NatRep) (E : CallOracle) : Prop where
   uint32OfNat : UOfBigNatN N 32 (E (sym "lean_uint32_of_big_nat"))
   uint64OfNat : UOfBigNatN N 64 (E (sym "lean_uint64_of_big_nat"))
   usizeOfNat : UOfBigNatN N 64 (E (sym "lean_usize_of_big_nat"))
-  pow : NatFnAllN N (E (sym "lean_nat_pow")) (· ^ ·)
-  shiftl : NatFnAllN N (E (sym "lean_nat_shiftl")) (· <<< ·)
-  gcd : NatFnAllN N (E (sym "lean_nat_gcd")) Nat.gcd
-  log2 : NatFnAll1N N (E (sym "lean_nat_log2")) Nat.log2
+  calls : ∀ e ∈ natCalls, NatFnNN N (E (sym e.sym)) e.ar e.f
+
+theorem RtFieldsNLA.pow {N : NatRep} {E : CallOracle} (h : RtFieldsNLA N E) :
+    NatFnAllN N (E (sym "lean_nat_pow")) (· ^ ·) := natFnNN_two.mp (h.calls natCalls[0] (List.getElem_mem _))
+
+theorem RtFieldsNLA.shiftl {N : NatRep} {E : CallOracle} (h : RtFieldsNLA N E) :
+    NatFnAllN N (E (sym "lean_nat_shiftl")) (· <<< ·) :=
+  natFnNN_two.mp (h.calls natCalls[1] (List.getElem_mem _))
+
+theorem RtFieldsNLA.gcd {N : NatRep} {E : CallOracle} (h : RtFieldsNLA N E) :
+    NatFnAllN N (E (sym "lean_nat_gcd")) Nat.gcd := natFnNN_two.mp (h.calls natCalls[2] (List.getElem_mem _))
+
+theorem RtFieldsNLA.log2 {N : NatRep} {E : CallOracle} (h : RtFieldsNLA N E) :
+    NatFnAll1N N (E (sym "lean_nat_log2")) Nat.log2 := natFnNN_one.mp (h.calls natCalls[3] (List.getElem_mem _))
 
 /-- **`RtModelsNLA` says that `E` meets each field on the memories with `NLA`.** -/
 theorem rtModelsNLA_iff {N : NatRep} {E : CallOracle} : RtModelsNLA N E ↔ RtFieldsNLA N E := by
@@ -181,8 +216,7 @@ theorem rtModelsNLA_iff {N : NatRep} {E : CallOracle} : RtModelsNLA N E ↔ RtFi
       natOfWord_guard.mp h.usizeToNat, natOfWord_guard.mp h.uint64ToNat,
       uOfBigNat_guard.mp h.uint8OfNat, uOfBigNat_guard.mp h.uint16OfNat,
       uOfBigNat_guard.mp h.uint32OfNat, uOfBigNat_guard.mp h.uint64OfNat,
-      uOfBigNat_guard.mp h.usizeOfNat, natFnAll_guard.mp h.pow, natFnAll_guard.mp h.shiftl,
-      natFnAll_guard.mp h.gcd, natFnAll1_guard.mp h.log2⟩
+      uOfBigNat_guard.mp h.usizeOfNat, fun e he => natFnN_guard.mp (h.calls e he)⟩
   · intro h
     exact ⟨natFn2_guard.mpr h.add, natFn2_guard.mpr h.sub, natFn2_guard.mpr h.mul,
       natFn2_guard.mpr h.div, natFn2_guard.mpr h.mod, natFn2_guard.mpr h.land,
@@ -192,8 +226,7 @@ theorem rtModelsNLA_iff {N : NatRep} {E : CallOracle} : RtModelsNLA N E ↔ RtFi
       natOfWord_guard.mpr h.uint64ToNat, uOfBigNat_guard.mpr h.uint8OfNat,
       uOfBigNat_guard.mpr h.uint16OfNat, uOfBigNat_guard.mpr h.uint32OfNat,
       uOfBigNat_guard.mpr h.uint64OfNat, uOfBigNat_guard.mpr h.usizeOfNat,
-      natFnAll_guard.mpr h.pow, natFnAll_guard.mpr h.shiftl,
-      natFnAll_guard.mpr h.gcd, natFnAll1_guard.mpr h.log2⟩
+      fun e he => natFnN_guard.mpr (h.calls e he)⟩
 
 /-- The new form is weaker than `RtModels`. -/
 theorem _root_.PureVeir.Proof.RtModels.nla {N : NatRep} {E : CallOracle} (h : RtModels N E) : RtModelsNLA N E :=

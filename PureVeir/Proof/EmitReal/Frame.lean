@@ -170,6 +170,18 @@ theorem CoverX.arr_keep (H : CoverX R I M G P) (hinv : HeapInv M) {g : Nat}
     fun k hk => H.scalar_keep hinv hs he hne (by unfold arrDataOff; omega)
       (by unfold arrDataOff; omega) (hel k hk)⟩
 
+theorem CoverX.byt_keep (H : CoverX R I M G P) (hinv : HeapInv M) {g : Nat}
+    (hs : InPlaceAt M m g) {e : CEnt} (he : e ∈ G) (hne : e.a ≠ g) {bs : List Nat}
+    (h : ByteObjAt M e.a bs) : ByteObjAt m e.a bs := by
+  obtain ⟨hev, h7, h6, hsz, cap, hcap, hc, hhh, hel⟩ := h
+  have hpos := (H.obj e he).1
+  have hin := H.read_in he (by omega) hhh
+  exact ⟨hev, H.scalar_keep hinv hs he hne (by omega) (by omega) h7,
+    H.scalar_keep hinv hs he hne (by omega) (by omega) h6,
+    H.scalar_keep hinv hs he hne (by omega) (by omega) hsz, cap, hcap,
+    H.scalar_keep hinv hs he hne (by omega) (by omega) hc, hhh.of_objects hs.objects,
+    fun k hk => H.scalar_keep hinv hs he hne (by omega) (by omega) (hel k hk)⟩
+
 /-- **The frame lemma of `RX` over a cover**: a value related at an address of `P` stays related
     in a memory that differs from `M` only inside an object based at `g`, when no entry of `P`
     is based at `g`. -/
@@ -188,6 +200,10 @@ theorem rx_frame_cover (H : CoverX R I M G P) (hinv : HeapInv M)
     exact .arr hv (H.arr_keep hinv hs he (hg e he hP) hobj)
       (ih (fun p hp => H.ws e he hP p (H.arrWs e he _ hobj p hp)) (hE _ _ hv hX))
   | int h1 h2 h3 => exact fun hP _ => .int h1 h2 (H.int_keep hinv hs hg hP h3)
+  | byt h1 h2 h3 h4 =>
+    intro hP _
+    obtain ⟨e, he, rfl⟩ := H.entry hP h4.1
+    exact .byt h1 h2 h3 (H.byt_keep hinv hs he (hg e he hP) h4)
   | erased h1 h2 => exact fun _ _ => .erased h1 h2
   | num h1 h2 => exact fun hP _ => .num h1 (H.nat_keep hinv hs hg hP h2)
   | ctorBox h1 h2 h3 h4 h5 h6 => exact fun _ _ => .ctorBox h1 h2 h3 h4 h5 h6

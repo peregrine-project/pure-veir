@@ -11,9 +11,10 @@ import all Veir.Data.LLVM.Ptr.Basic
 
 Repeated squaring from the lowest bit of the exponent. The loop carries two number objects, the
 result so far `r` and the square `b`, and the rest `e` of the exponent, with `r * b ^ e` constant.
-Each step allocates (`lean_nat_big_mul`, on all numbers). The last square is not computed. An
-exponent of two or more limbs fails (`oomB`); Lean's runtime panics for an exponent that is not a
-box.
+Each step allocates (`lean_nat_big_mul`, on all numbers). The last square is not computed.
+
+For an exponent of two or more limbs the bases 0 and 1 are the result, as in Lean's
+runtime. Every other base fails there (`oomB`); Lean's runtime panics.
 -/
 
 @[expose] public section
@@ -28,7 +29,18 @@ def powEntry : MBlock :=
   { label := "entry", args := [("x", .ptr), ("y", .ptr)],
     ops := #[.call "yn" (.i 64) "pg_nat_len" [("y", .ptr)], .const "c1" (.i 64) 1,
       .icmp "c" 0 (.i 64) "yn" "c1"],
-    term := .condBr "c" "one" [] "oom" [] }
+    term := .condBr "c" "one" [] "big" [] }
+/-- The exponent has two or more limbs. Is the base the box of 0? -/
+def powBig : MBlock :=
+  { label := "big", args := [],
+    ops := #[.cast "bw" "ptrtoint" .ptr (.i 64) "x", .const "bk0" (.i 64) 1, .icmp "bc0" 0 (.i 64) "bw" "bk0"],
+    term := .condBr "bc0" "base" [] "big1" [] }
+/-- Is the base the box of 1? -/
+def powBig1 : MBlock :=
+  { label := "big1", args := [],
+    ops := #[.const "bk1" (.i 64) 3, .icmp "bc1" 0 (.i 64) "bw" "bk1"],
+    term := .condBr "bc1" "base" [] "oom" [] }
+def powBase : MBlock := { label := "base", args := [], ops := #[], term := .ret ("x", .ptr) }
 def powOne : MBlock :=
   { label := "one", args := [],
     ops := #[.call "e0" (.i 64) "pg_nat_low" [("y", .ptr)], .const "w1" (.i 64) 3,
@@ -62,7 +74,47 @@ def powDone : MBlock := { label := "done", args := [], ops := #[], term := .ret 
 def powFn : MFunc :=
   { name := "lean_nat_pow", params := [.ptr, .ptr], ret := .ptr,
     blocks := [powEntry, powOne, powHead, powBody, powMul, hopBlock "keep" "next" [("r", .ptr)],
-      powNext, powSqr, powFin, powDone, oomB] }
+      powNext, powSqr, powFin, powDone, powBig, powBig1, powBase, oomB] }
+
+/-- **The block `big`**: it returns the base when that is the box of 0 or 1, and goes to `oom` otherwise. -/
+theorem powBig_enters {bs : List MBlock} {Q : RuntimeValue × MemoryState → Prop}
+    (h1 : blockOf bs "big" = some powBig) (h2 : blockOf bs "big1" = some powBig1)
+    (h3 : blockOf bs "base" = some powBase) {regs : Regs} {m : MemoryState} {x : Nat}
+    (hr : regs "x" = some (argPtr x)) (hx : x < 2 ^ 64) (hs : x = 1 ∨ x = 3 → Q (argPtr x, m))
+    (ho : ∀ regs, x ≠ 1 → x ≠ 3 → Enters T call bs Q regs m "oom" []) : Enters T call bs Q regs m "big" [] := by
+  have hret : ∀ R : Regs, R "x" = some (argPtr x) → x = 1 ∨ x = 3 → Enters T call bs Q R m "base" [] := by
+    intro R hR h
+    simp only [Enters, h3, powBase]
+    run_ops [bindInto]
+    exact Safe.step (.ok ⟨argPtr x, by run_ops [hR], hs h⟩)
+  simp only [Enters, h1, powBig]
+  run_ops [bindInto]
+  refine Safe.step ?_
+  run_ops [hr, word_eq hx (show 1 < 2 ^ 64 by decide)]
+  refine .ok ⟨x = 1, inferInstance, by run_ops [argBit], fun h => hret _ (by run_ops [hr]) (.inl h), fun h => ?_⟩
+  simp only [Enters, h2, powBig1]
+  run_ops [bindInto]
+  refine Safe.step ?_
+  run_ops [word_eq hx (show 3 < 2 ^ 64 by decide)]
+  exact .ok ⟨x = 3, inferInstance, by run_ops [argBit], fun h => hret _ (by run_ops [hr]) (.inr h), fun h' => ho _ h h'⟩
+
+/-- The boxes of 0 and 1 are their own powers for every exponent but 0. -/
+theorem pow_base {N : NatRep} {m : MemoryState} {x n e : Nat} (h : NatObj N m x n) (hx : x = 1 ∨ x = 3)
+    (he : e ≠ 0) : n ^ e = n ∧ n < 2 ^ 63 ∧ x = boxWord n := by
+  rcases h with ⟨h1, h2⟩ | ⟨-, h⟩
+  · refine ⟨?_, h1, h2⟩
+    have hn : n = 0 ∨ n = 1 := by simp only [boxWord] at h2; omega
+    rcases hn with rfl | rfl
+    · exact Nat.zero_pow (Nat.pos_of_ne_zero he)
+    · exact Nat.one_pow e
+  · have := (N.tag h).2.1; omega
+
+/-- A number with two or more limbs is not 0. -/
+theorem View.ne_zero {m : MemoryState} {a : Nat} {ls : List Nat} (h : View m a ls) (hl : ls.length ≠ 1) :
+    lval ls ≠ 0 := by
+  rcases h with ⟨n, -, -, rfl⟩ | ⟨d, -, -, h⟩
+  · exact absurd rfl hl
+  · omega
 
 /-- `NatFnAllN` on addresses. -/
 theorem NatFnAllN.addr {f : Ext} {op : Nat → Nat → Nat} (h : NatFnAllN limbRep f op)
@@ -99,6 +151,10 @@ theorem powFn_spec (hC : MulCalls call)
   have hva' := hva.mono (extends_depth m (m.depth + 1))
   have hvb' := hvb.mono (extends_depth m (m.depth + 1))
   have hbs := hvb.size
+  have hvx : NatObj limbRep (enter m) x (lval as) := by
+    rcases hva' with ⟨n, h1, h2, rfl⟩ | ⟨d, h1, h2, h3⟩
+    · exact .inl ⟨by rw [lval_singleton]; exact h1, by rw [lval_singleton]; exact h2⟩
+    · exact .inr ⟨h3, h3, d, as, h1, h2, rfl⟩
   -- a product, with `NLA` of the memory after it
   have hmul : ∀ {m1 : MemoryState} {p q a b : Nat}, RtAlloc (enter m) m1 → NLA m1 → p < 2 ^ 64 →
       q < 2 ^ 64 → NatObj limbRep m1 p a → NatObj limbRep m1 q b →
@@ -109,7 +165,8 @@ theorem powFn_spec (hC : MulCalls call)
     · exact .inl h
     · exact .inr ⟨r, h, hMn _ _ _ h hn1, h'⟩
   refine Safe.func (b := powEntry) (rest := [powOne, powHead, powBody, powMul,
-    hopBlock "keep" "next" [("r", .ptr)], powNext, powSqr, powFin, powDone, oomB]) rfl rfl
+    hopBlock "keep" "next" [("r", .ptr)], powNext, powSqr, powFin, powDone, powBig, powBig1, powBase, oomB])
+    rfl rfl
     (P := RetNum m (lval as ^ lval bs)) ?_ F
   have b1 : blockOf powFn.blocks "one" = some powOne := rfl
   have b2 : blockOf powFn.blocks "head" = some powHead := rfl
@@ -135,7 +192,11 @@ theorem powFn_spec (hC : MulCalls call)
     refine ⟨_, rfl, ?_⟩
     run_ops [word_eq (show bs.length < 2 ^ 64 by omega) (show 1 < 2 ^ 64 by decide)]
     refine .ok ⟨bs.length = 1, inferInstance, by run_ops [argBit], fun h => ?_,
-      fun _ => oom_enters hC.limb.alloc rfl hinv' hnla.depth_succ⟩
+      fun h => powBig_enters rfl rfl rfl (by run_ops []) hx (fun hb => ?_)
+        fun _ _ _ => oom_enters hC.limb.alloc rfl hinv' hnla.depth_succ⟩
+    rotate_left
+    · obtain ⟨p1, p2, p3⟩ := pow_base hvx hb (hvb.ne_zero h)
+      exact hret (RtAlloc.refl hinv') hx (.inl (by rw [p1]; exact ⟨p2, p3⟩))
     obtain ⟨s, rfl⟩ := List.length_eq_one_iff.mp h
     have hs := (limbs_cons.mp hvb.limbs).1
     simp only [Enters, b1, powOne]
@@ -149,10 +210,6 @@ theorem powFn_spec (hC : MulCalls call)
     refine .ok ?_
     simp only [Exits, Enters, b2, powHead]
     run_ops [bindInto, Option.map_some]
-    have hvx : NatObj limbRep (enter m) x (lval as) := by
-      rcases hva' with ⟨n, h1, h2, rfl⟩ | ⟨d, h1, h2, h3⟩
-      · exact .inl ⟨by rw [lval_singleton]; exact h1, by rw [lval_singleton]; exact h2⟩
-      · exact .inr ⟨h3, h3, d, as, h1, h2, rfl⟩
     refine hloop 64 _ _ ⟨RtAlloc.refl hinv', hnla.depth_succ, 3, x, 1, lval as, s, by run_ops [],
       by run_ops [], by run_ops [], by decide, hx, .inl ⟨by decide, rfl⟩, hvx, hs, hs, ?_⟩
     rw [Nat.one_mul, lval_singleton]

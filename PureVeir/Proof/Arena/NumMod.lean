@@ -29,8 +29,8 @@ instance (a b : Nat) : Decidable (ModArg a b) := by unfold ModArg; infer_instanc
 /-- The bytes of a count. -/
 def cntB (k i : Nat) : MemoryByte := ⟨UInt8.ofNat (k / 2 ^ (8 * i)), 0⟩
 
-/-- The count at `a` is `k + 1`, and it can grow. -/
-def CntIs (m : MemoryState) (a k : Nat) : Prop := BytesVal m a 4 (k + 1) ∧ k + 2 < 2 ^ 32
+/-- The count at `a` is `k + 1`. -/
+def CntIs (m : MemoryState) (a k : Nat) : Prop := BytesVal m a 4 (k + 1)
 
 /-- The arguments of the remainder: two numbers `a`, `b`, and `k + 1` is the count of `a` if that is an object. -/
 def IsMod (args : Array RuntimeValue) (m : MemoryState) (x : Pointer × Nat × Nat × Nat) : Prop :=
@@ -43,7 +43,9 @@ noncomputable def mMod (w : W) : AllocFn := fun args m =>
   if h : ∃ x, IsMod args m x then
     let x := Classical.choose h
     if ModArg x.2.1 x.2.2.1 then
-      .ok (putB m x.1.address.toNat (cntB (x.2.2.2 + 2)) 4, #[.addr (.val x.1)])
+      -- as the code: the call fails where there is no room for one more reference
+      if x.2.2.2 + 2 < 2 ^ 32 then .ok (putB m x.1.address.toNat (cntB (x.2.2.2 + 2)) 4, #[.addr (.val x.1)])
+      else .fail none
     else mRes w (x.2.1 % x.2.2.1) m
   else .ub none
 
@@ -127,7 +129,7 @@ theorem mod_fun {Comp : ByteArray → Bool} (hk : NumB.k ≠ none) {G : AllocFn}
         rw [hp w]; exact ptrAt_address (by omega)
       have h63 : ∀ w, 2 ^ 63 ≤ (x w).2.1 := fun w => by rw [ha w]; exact (hc.valW none).1
       have hct : ∀ w, BytesVal (M w) (c.base w) 4 ((x w).2.2.2 + 1) := fun w => by
-        rw [← had w]; exact ((hq w).2.2.2 (h63 w)).1
+        rw [← had w]; exact (hq w).2.2.2 (h63 w)
       obtain ⟨c1, c2⟩ := clean_val (c := c) (off := 0) (w₀ := none)
         ((hm.mr.w0 c hc.memL hc.fr).sub (off := 0) (k := 4) (by omega) (by omega)) (hct none)
       exact fun w => ⟨by have := bytesVal_unique (hct w) (c1 w); omega, c2⟩
@@ -136,11 +138,14 @@ theorem mod_fun {Comp : ByteArray → Bool} (hk : NumB.k ≠ none) {G : AllocFn}
       rcases hca with ⟨h3, -, h4⟩ | ⟨c, hc, hp, rfl⟩
       · rw [h4] at hev; simp only [boxWord] at hev; omega
       · have hy := (hm.mr.numHolds hc.memL hc.fr hc.num).1.lt
-        refine ⟨(x none).2.2.2, ?_, ((hq none).2.2.2 (by rw [ha none]; exact (hc.valW none).1)).2⟩
+        have hb : (x none).2.2.2 + 1 < 2 ^ 32 :=
+          ((hq none).2.2.2 (by rw [ha none]; exact (hc.valW none).1)).1
+        refine ⟨(x none).2.2.2, ?_, hb⟩
         rw [ptrAt_address (by omega)]
         exact (hcount c hc hp none).2
     have hw : ∀ w, mMod w (vs w).toArray (M w) = if ModArg a b then
-        .ok (putB (M w) (x w).1.address.toNat (cntB ((x w).2.2.2 + 2)) 4, #[v w]) else mRes w (a % b) (M w) := by
+        (if (x w).2.2.2 + 2 < 2 ^ 32 then .ok (putB (M w) (x w).1.address.toNat (cntB ((x w).2.2.2 + 2)) 4, #[v w])
+          else .fail none) else mRes w (a % b) (M w) := by
       intro w
       simp only [mMod, hR w, dite_true]
       have e : Classical.choose (hR w) = x w := by rw [hx]
@@ -155,7 +160,7 @@ theorem mod_fun {Comp : ByteArray → Bool} (hk : NumB.k ≠ none) {G : AllocFn}
       have hkk : k = (x none).2.2.2 := by
         have := bytesVal_unique h7 (hcount c hc hp none).2; omega
       subst hkk
-      have hk2 := ((hq none).2.2.2 (by rw [ha none]; exact h5.1)).2
+      have hk2 : (x none).2.2.2 + 2 < 2 ^ 32 := h8.1
       have h10 := hm.mr.incr hc hk2 h6 h8
       have hsg : SameG m r.1 :=
         ⟨pointerToGlobal_congr h6.globals fun s i _ => by rw [h6.objects],
@@ -166,7 +171,7 @@ theorem mod_fun {Comp : ByteArray → Bool} (hk : NumB.k ≠ none) {G : AllocFn}
         have := Cell.base_lt hm.mr.st.geo hc.memH w
         rw [hp w]; exact ptrAt_address (by omega)
       show mMod w (vs w).toArray (M w) = _
-      rw [hw w, ite_eq_left h5, had, (hcount c hc hp w).1]
+      rw [hw w, ite_eq_left h5, had, (hcount c hc hp w).1, ite_eq_left hk2]
   · obtain ⟨w, hw⟩ := Classical.not_forall.1 hR
     exact .inr (.inr (.inl ⟨w, none, by simp only [mMod, hw, dite_false]⟩))
 

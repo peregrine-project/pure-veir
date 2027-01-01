@@ -245,6 +245,7 @@ theorem rx_arr_inv {v : IVal} {xs : List IVal} {a : Nat} (hv : E.arr v = some xs
   cases h with
   | arr h1 h2 h3 => rw [hv] at h1; cases h1; exact ⟨_, h2, h3⟩
   | int h1 => rw [hv] at h1; cases h1
+  | byt h1 => rw [hv] at h1; cases h1
   | erased h1 => have h0 := h1.1; rw [hv] at h0; cases h0
   | num h1 => have h0 := h1.1; rw [hv] at h0; cases h0
   | ctorBox h1 => have h0 := h1.1; rw [hv] at h0; cases h0
@@ -258,18 +259,34 @@ theorem rx_int_inv {v : IVal} {z : Int} {a : Nat} (hv : E.int v = some z)
   cases h with
   | arr h1 => rw [ha] at h1; cases h1
   | int _ h2 h3 => rw [hv] at h2; cases h2; exact h3
-  | erased h1 => have h0 := h1.2; rw [hv] at h0; cases h0
-  | num h1 => have h0 := h1.2; rw [hv] at h0; cases h0
-  | ctorBox h1 => have h0 := h1.2; rw [hv] at h0; cases h0
-  | ctor h1 => have h0 := h1.2; rw [hv] at h0; cases h0
-  | pap h1 => have h0 := h1.2; rw [hv] at h0; cases h0
+  | byt _ h2 => rw [hv] at h2; cases h2
+  | erased h1 => have h0 := h1.2.1; rw [hv] at h0; cases h0
+  | num h1 => have h0 := h1.2.1; rw [hv] at h0; cases h0
+  | ctorBox h1 => have h0 := h1.2.1; rw [hv] at h0; cases h0
+  | ctor h1 => have h0 := h1.2.1; rw [hv] at h0; cases h0
+  | pap h1 => have h0 := h1.2.1; rw [hv] at h0; cases h0
+
+/-- The inversion of `RX` at a value that encodes a byte array. -/
+theorem rx_byt_inv {v : IVal} {bs : List Nat} {a : Nat} (hv : E.byt v = some bs)
+    (h : RX R E I m v a) : E.arr v = Option.none → E.int v = Option.none → ByteObjAt m a bs := by
+  intro ha hi
+  cases h with
+  | arr h1 => rw [ha] at h1; cases h1
+  | int _ h2 => rw [hi] at h2; cases h2
+  | byt _ _ h3 h4 => rw [hv] at h3; cases h3; exact h4
+  | erased h1 => have h0 := h1.2.2; rw [hv] at h0; cases h0
+  | num h1 => have h0 := h1.2.2; rw [hv] at h0; cases h0
+  | ctorBox h1 => have h0 := h1.2.2; rw [hv] at h0; cases h0
+  | ctor h1 => have h0 := h1.2.2; rw [hv] at h0; cases h0
+  | pap h1 => have h0 := h1.2.2; rw [hv] at h0; cases h0
 
 /-- The inversion of `RX` at a number that the encodings do not decode. -/
 theorem rx_num_inv {n a : Nat} (h : RX R E I m (.num n) a) (hp : E.Plain (.num n)) :
     NatObj R.nat m a n := by
   cases h with
   | arr h1 => rw [hp.1] at h1; cases h1
-  | int _ h2 => rw [hp.2] at h2; cases h2
+  | int _ h2 => rw [hp.2.1] at h2; cases h2
+  | byt _ _ h3 => rw [hp.2.2] at h3; cases h3
   | num _ h2 => exact h2
 
 end

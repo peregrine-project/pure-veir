@@ -178,7 +178,7 @@ theorem mMod_resp (w : W) : Resp (mMod w) (mMod w) := by
   intro φ _ a m₁ m₂ h
   have tr : ∀ x, IsMod a m₂ x → IsMod a m₁ x := by
     rintro x ⟨q, h1, h2, h3, h4⟩
-    exact ⟨q, h1, h.mArg h2, h.mArg h3, fun hx => ⟨h.bytesVal (h4 hx).1, (h4 hx).2⟩⟩
+    exact ⟨q, h1, h.mArg h2, h.mArg h3, fun hx => h.bytesVal (h4 hx)⟩
   unfold mMod
   by_cases hex : ∃ x, IsMod a m₂ x
   · have hex₁ : ∃ x, IsMod a m₁ x := hex.imp tr
@@ -198,9 +198,11 @@ theorem mMod_resp (w : W) : Resp (mMod w) (mMod w) := by
     dsimp only
     split
     · rename_i hm
-      have := bytesVal_unique (a4 hm.1).1 (b4 hm.1).1
+      have := bytesVal_unique (a4 hm.1) (b4 hm.1)
       obtain rfl : k = k' := by dsimp only at this; omega
-      exact .ok ⟨rfl, h.res.putB _ _ _⟩
+      split
+      · exact .ok ⟨rfl, h.res.putB _ _ _⟩
+      · exact .fail
     · exact mRes_res h w _
   · rw [dif_neg hex]; exact .ub
 
@@ -247,7 +249,7 @@ theorem mRt_resp (w : W) (s : ByteArray) : Resp (mRt w s) (mRt w s) := by
 /-! ## The knot over a runtime -/
 
 section
-variable {al fr : AllocFn} {rt : CallOracle} {ent : ByteArray → AllocFn → AllocFn} {fi : Nat}
+variable {al fr : AllocFn} {rt : CallOracle} {ent : ByteArray → AllocFn → AllocFn} {fi : Nat} [DecC]
 
 theorem rcGR_resp (hal : Resp al al) (hfr : Resp fr fr) {E₁ E₂ c₁ c₂ : CallOracle}
     (hE : ∀ s, s ≠ sym "pg_dec" → s ≠ sym "pg_inc" → s ≠ sym "pg_free" → s ≠ sym "pg_alloc" → Resp (E₁ s) (E₂ s))
@@ -255,7 +257,7 @@ theorem rcGR_resp (hal : Resp al al) (hfr : Resp fr fr) {E₁ E₂ c₁ c₂ : C
   intro s φ hφ a m₁ m₂ h
   unfold rcGR
   split
-  · exact runFunc_same hc (Nat.le_refl _) Free.decFnNLit φ hφ a m₁ m₂ h
+  · exact runFunc_same hc (Nat.le_refl _) DecC.code φ hφ a m₁ m₂ h
   split
   · exact runFunc_same hc (Nat.le_refl _) incFnLit φ hφ a m₁ m₂ h
   split
@@ -297,19 +299,19 @@ theorem knotRL_ext {fns : List (ByteArray × Nat × MFunc)} (n : Nat) {s : ByteA
   rw [knotR_fix]
   simp only [rcGR, ite_eq_right h1, ite_eq_right h2, ite_eq_right h3, ite_eq_right h4]
 
-/-- `knotG_loop` for the knot over a runtime. -/
-theorem knotR_loop (hal : Resp al al) (hfr : Resp fr fr) (hrt : ∀ s, Resp (rt s) (rt s)) (hent : EntOK ent)
+/-- `knotG_loop` for the knots over two runtimes that are related. -/
+theorem knotR_loop₂ {rt' : CallOracle} (hal : Resp al al) (hfr : Resp fr fr) (hrt : RespO rt rt') (hent : EntOK ent)
     {t : List (ByteArray × MFunc)} (hck : loopOKT true t = true) {g fu B : Nat}
     (hB : ∀ q ∈ t, q.2.blocks.length + 1 ≤ B) (hfu : g + B ≤ fu) :
     ∀ (n N : Nat), n * (g + 1) ≤ N → RespO (knotR al fr rt ent T fi (fueled g (loopT true t)) n)
-      (knotR al fr rt ent T fi (fueled fu t) N)
+      (knotR al fr rt' ent T fi (fueled fu t) N)
   | 0, N, _ => by
     rw [knotR_eq, knotR_eq]
     exact limR_resp hal hfr fun s _ _ _ _ => resp_fail _
   | n + 1, N, hN => by
     have hN' : n * (g + 1) + g + 1 ≤ N := by rw [Nat.add_mul] at hN; omega
     obtain ⟨N, rfl⟩ : ∃ K, N = K + 1 := ⟨N - 1, by omega⟩
-    have ih := knotR_loop hal hfr hrt hent hck hB hfu n
+    have ih := knotR_loop₂ hal hfr hrt hent hck hB hfu n
     rw [knotR_eq, knotR_eq]
     refine limR_resp hal hfr fun s h1 h2 h3 h4 => ?_
     simp only [extR]
@@ -326,19 +328,54 @@ theorem knotR_loop (hal : Resp al al) (hfr : Resp fr fr) (hrt : ∀ s, Resp (rt 
       have hf : (fueled fu t).find? (fun q => q.1 == s) = some (q.1, fu, q.2) := by rw [find_fueled, hq]; rfl
       rw [tabRL_some (q := (q.1, g, loopFn q.2)) _ (by rw [find_fueled, find_loopT, hq]; rfl), tabRL_some _ hf]
       dsimp only
-      refine hent.resp s _ _ (loop_resp (lev := n * (g + 1)) (O := fun L => knotR al fr rt ent T fi (fueled fu t) L)
+      refine hent.resp s _ _ (loop_resp (lev := n * (g + 1)) (O := fun L => knotR al fr rt' ent T fi (fueled fu t) L)
         (fu := fu) hq2.2 (fun L hL => ih L hL) (fun hsk L _ a m => ?_) (by omega) ?_ ?_)
       · have hs : sym q.2.name = s := by rw [← hq2.1, hqs]
         have hap : s ≠ sym "pg_apply_1" := by
           intro he
           rw [← hs] at he
           exact hsk (by rw [sym_inj he]; simp [loopSkip])
-        show knotR al fr rt ent T fi (fueled fu t) (L + 1) (sym q.2.name) a m = _
+        show knotR al fr rt' ent T fi (fueled fu t) (L + 1) (sym q.2.name) a m = _
         rw [hs, knotRL_ext (L + 1) h1 h2 h3 h4]
-        show tabR T rt ent (fueled fu t) (knotR al fr rt ent T fi (fueled fu t) L) s a m = _
+        show tabR T rt' ent (fueled fu t) (knotR al fr rt' ent T fi (fueled fu t) L) s a m = _
         rw [tabRL_some _ hf, hent.other s _ hap]
       · have := hB q hmem; omega
       · have := hB q hmem; omega
+
+/-- `knotG_loop` for the knot over a runtime. -/
+theorem knotR_loop (hal : Resp al al) (hfr : Resp fr fr) (hrt : ∀ s, Resp (rt s) (rt s)) (hent : EntOK ent)
+    {t : List (ByteArray × MFunc)} (hck : loopOKT true t = true) {g fu B : Nat}
+    (hB : ∀ q ∈ t, q.2.blocks.length + 1 ≤ B) (hfu : g + B ≤ fu) (n N : Nat) (hN : n * (g + 1) ≤ N) :
+    RespO (knotR al fr rt ent T fi (fueled g (loopT true t)) n) (knotR al fr rt ent T fi (fueled fu t) N) :=
+  knotR_loop₂ hal hfr hrt hent hck hB hfu n N hN
+
+/-- The same without loops: the knots over two runtimes that are related. -/
+theorem knotR_same₂ {rt' : CallOracle} (hal : Resp al al) (hfr : Resp fr fr) (hrt : RespO rt rt') (hent : EntOK ent)
+    (t : List (ByteArray × MFunc)) (g : Nat) :
+    ∀ n, RespO (knotR al fr rt ent T fi (fueled g t) n) (knotR al fr rt' ent T fi (fueled g t) n)
+  | 0 => by
+    rw [knotR_eq, knotR_eq]
+    exact limR_resp hal hfr fun s _ _ _ _ => resp_fail _
+  | n + 1 => by
+    have ih := knotR_same₂ hal hfr hrt hent t g n
+    rw [knotR_eq, knotR_eq]
+    refine limR_resp hal hfr fun s _ _ _ _ => ?_
+    simp only [extR]
+    cases hq : (fueled g t).find? (fun q => q.1 == s) with
+    | none => rw [tabRL_none _ hq, tabRL_none _ hq]; exact hrt s
+    | some q =>
+      rw [tabRL_some _ hq, tabRL_some _ hq]
+      exact hent.resp s _ _ (runFunc_same ih (Nat.le_refl _) q.2.2)
+
+/-- **The knot over the table with the flag `lp`** refines the knot with calls, for runtimes that are related. -/
+theorem knotR_loopIf {rt' : CallOracle} (hal : Resp al al) (hfr : Resp fr fr) (hrt : RespO rt rt') (hent : EntOK ent)
+    {lp : Bool} {t : List (ByteArray × MFunc)} (hck : loopOKT lp t = true) (g n : Nat) : ∃ fu N, g ≤ fu ∧
+    RespO (knotR al fr rt ent T fi (fueled g (loopT lp t)) n) (knotR al fr rt' ent T fi (fueled fu t) N) := by
+  cases lp with
+  | false => rw [loopT_false]; exact ⟨g, n, Nat.le_refl _, knotR_same₂ hal hfr hrt hent t g n⟩
+  | true =>
+    exact ⟨g + maxBlocks t, _, Nat.le_add_right _ _,
+      knotR_loop₂ hal hfr hrt hent hck le_maxBlocks (Nat.le_refl _) n _ (Nat.le_refl _)⟩
 end
 
 /-! ## The worlds -/

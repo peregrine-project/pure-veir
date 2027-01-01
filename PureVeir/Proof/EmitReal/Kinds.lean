@@ -44,6 +44,12 @@ theorem ArrObjAt.up {m m' : MemoryState} (hm : MemoryState.isRefinedBy m m') {a 
   exact ⟨h0, h1.up hm, h2.up hm, ScalarAt.up hm h3, cap, h4, ScalarAt.up hm h5, h6.up hm,
     fun k hk => ScalarAt.up hm (h7 k hk)⟩
 
+theorem ByteObjAt.up {m m' : MemoryState} (hm : MemoryState.isRefinedBy m m') {a : Nat}
+    {bs : List Nat} (h : ByteObjAt m a bs) : ByteObjAt m' a bs := by
+  obtain ⟨h0, h1, h2, h3, cap, h4, h5, h6, h7⟩ := h
+  exact ⟨h0, h1.up hm, h2.up hm, ScalarAt.up hm h3, cap, h4, ScalarAt.up hm h5, h6.up hm,
+    fun k hk => ScalarAt.up hm (h7 k hk)⟩
+
 theorem RX.up {R : RtCtx} {E : REnc} {I : IntRep} (hI : I.Up) {m m' : MemoryState}
     (hm : MemoryState.isRefinedBy m m') {v : IVal} {a : Nat} (h : RX R E I m v a) :
     RX R E I m' v a := by
@@ -51,6 +57,7 @@ theorem RX.up {R : RtCtx} {E : REnc} {I : IntRep} (hI : I.Up) {m m' : MemoryStat
       (motive_3 := fun vs ps _ => RXL R E I m' vs ps) with
   | arr hv ha _ ih => exact .arr hv (ha.up hm) ih
   | int h1 h2 h3 => exact .int h1 h2 (h3.imp id fun h => ⟨h.1, hI hm h.2⟩)
+  | byt h1 h2 h3 h4 => exact .byt h1 h2 h3 (h4.up hm)
   | erased h1 h2 => exact .erased h1 h2
   | num h1 h2 => exact .num h1 (h2.up hm)
   | ctorBox h1 h2 h3 h4 h5 h6 => exact .ctorBox h1 h2 h3 h4 h5 h6
@@ -65,7 +72,7 @@ theorem RX.up {R : RtCtx} {E : REnc} {I : IntRep} (hI : I.Up) {m m' : MemoryStat
 
 /-- Lean's array objects and integer words as further kinds of objects. -/
 def arrKinds (R : RtCtx) (E : REnc) (I : IntRep) (hI : I.Up) : ObjKinds where
-  is v := (E.arr v).isSome || (E.int v).isSome
+  is v := (E.arr v).isSome || (E.int v).isSome || (E.byt v).isSome
   At m v a := RX R E I m v a
   mono he h := h.mono he
   up hm h := h.up hI hm
@@ -79,7 +86,7 @@ def REnc.OnCtor (E : REnc) : Prop := ∀ v, (∀ i os sc, v ≠ .ctor i os sc) �
 
 theorem arrKinds_is_false {R : RtCtx} {E : REnc} {I : IntRep} {hI : I.Up} {v : IVal} :
     (R.withArr E I hI).kinds.is v = false ↔ E.Plain v := by
-  simp [RtCtx.withArr, arrKinds, REnc.Plain, Option.isSome_eq_false_iff]
+  simp [RtCtx.withArr, arrKinds, REnc.Plain, Option.isSome_eq_false_iff, and_assoc]
 
 section
 variable {R : RtCtx} {E : REnc} {I : IntRep} {hI : I.Up} {m : MemoryState}
@@ -132,7 +139,8 @@ theorem robjA_of_rx (hE : E.OnCtor) {v : IVal} {a : Nat} (h : RX R E I m v a) :
   induction h using RX.rec (motive_2 := fun vs a _ => RFields (R.withArr E I hI) m vs a)
       (motive_3 := fun _ _ _ => True) with
   | arr hv ha hl => exact robjA_of_kind hE (fun h => by rw [h.1] at hv; cases hv) (.arr hv ha hl)
-  | int h1 h2 h3 => exact robjA_of_kind hE (fun h => by rw [h.2] at h2; cases h2) (.int h1 h2 h3)
+  | int h1 h2 h3 => exact robjA_of_kind hE (fun h => by rw [h.2.1] at h2; cases h2) (.int h1 h2 h3)
+  | byt h1 h2 h3 h4 => exact robjA_of_kind hE (fun h => by rw [h.2.2] at h3; cases h3) (.byt h1 h2 h3 h4)
   | erased _ h2 => rw [RObj]; exact h2
   | num _ h2 => rw [RObj]; exact h2
   | ctorBox hp h2 h3 h4 h5 h6 =>

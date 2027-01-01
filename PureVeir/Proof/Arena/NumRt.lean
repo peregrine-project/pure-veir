@@ -20,7 +20,7 @@ open Veir Veir.Data PureVeir.Compiler PureVeir.Impure
 open PureVeir.Proof.Mpn (argPtr toLimbs toLimbs_spec lval lval_lt_of_length_lt)
 open PureVeir.Proof.Mpn.Cnt (kill kill_shape objAt_kill)
 open PureVeir.Proof.RcMain.Free (cntRep StartM cntMode CNum CntMem Quiet NumArg NumSep numWord idxs idxs_num ArgsOK SetAt
-  CFn1 CFn2 CCmp2 BigArg RtCnt FreeBigOK natObj_cntRep_unique rd rd_of_bytesVal dead_two DFrame)
+  CFn2 CFnN cfnN_two cfnN_fail CCmp2 BigArg RtCnt FreeBigOK natObj_cntRep_unique rd rd_of_bytesVal dead_two DFrame)
 
 attribute [local instance] alStart cntMode
 
@@ -89,6 +89,13 @@ theorem mRt_log2 : mRt w (sym "lean_nat_log2") = mRun w (Is1 Nat.log2) := by
   simp [mRt, sym_iff, BitOp.big]
 theorem mRt_free : mRt w (sym "pg_free_big") = mFreeBig := by
   simp [mRt, sym_iff, BitOp.big]
+/-- The model runtime has no function for a kernel of `natKernels`. **This includes the primitives on arrays** (`arrCalls`), for which the
+runtime of a module has a stub: so the theorems of the arena route, which allow that the model fails, say nothing about a program that calls
+one. The theorem without the arena, `rcCnt_module`, does with the premise `ArrRuns`. -/
+theorem mRt_kernels : ∀ e ∈ natKernels, mRt w (sym e.sym) = fun _ _ => .fail none := by
+  simp only [natKernels, natCalls, List.drop_succ_cons, List.drop_zero, List.forall_mem_cons, List.not_mem_nil,
+    false_implies, implies_true, and_true]
+  and_intros <;> simp [mRt, sym_iff, BitOp.big]
 end
 
 /-! ## The arguments -/
@@ -127,11 +134,14 @@ theorem mOp2_cnt {P P' : Nat → Nat → Prop} {op : Nat → Nat → Nat} (hP : 
   intro m p q a b hinv ha hb hp hq _ hab
   exact mRun_cnt hinv ⟨p, q, a, b, rfl, mArg_of ha hp, mArg_of hb hq, hP _ _ hab, rfl⟩ fun n' h => is2_val ha hb h
 
-theorem mOp1_cnt {op : Nat → Nat} : CFn1 cntRep (mRun w (Is1 op)) op := by
-  intro m p a hinv ha hp
-  refine mRun_cnt hinv ⟨p, a, rfl, mArg_of ha hp, rfl⟩ fun n' ⟨p', a', h1, h2, h3⟩ => ?_
-  obtain rfl : p = p' := by simpa using h1
-  rw [h3, natObj_cntRep_unique h2.1 ha]
+theorem mOp1_cnt {op : List Nat → Nat} : CFnN cntRep (mRun w (Is1 fun a => op [a])) 1 op := by
+  intro m xs hinv hl hx hp _
+  match xs, hl with
+  | [(p, a)], _ =>
+    have ha := hx (p, a) (by simp)
+    refine mRun_cnt hinv ⟨p, a, rfl, mArg_of ha (hp (p, a) (by simp)), rfl⟩ fun n' ⟨p', a', h1, h2, h3⟩ => ?_
+    obtain rfl : p = p' := by simpa [linkArgs] using h1
+    rw [h3, natObj_cntRep_unique h2.1 ha]; rfl
 
 theorem mCmp2_cnt {rel : Nat → Nat → Bool} : CCmp2 cntRep (mCmp (Is2 BigArg (bN rel))) rel := by
   intro m p q a b hinv ha hb hp hq _ hab
@@ -150,17 +160,17 @@ theorem mMod_cnt : CFn2 cntRep (mMod w) BigArg (· % ·) := by
   have hmb := mArg_of hb hq
   -- the count of an object
   have hcnt : 2 ^ 63 ≤ a → ∃ (e : CEnt) (k : Nat), e.a = p.address.toNat ∧ CNum m e (k + 1) ∧
-      CntIs m p.address.toNat k := fun h63 => by
+      BytesVal m p.address.toNat 4 (k + 1) := fun h63 => by
     have hev : p.address.toNat % 2 = 0 := by have := hma.2 h63; omega
-    obtain ⟨e, n, c, h1, h2, h3, h4, h5⟩ := hp.resolve_left (by omega)
+    obtain ⟨e, n, c, h1, h2, h3, h4, -⟩ := hp.resolve_left (by omega)
     have h3 : c = n := h3
     subst h3
     obtain ⟨k, rfl⟩ : ∃ k, c = k + 1 := ⟨c - 1, by omega⟩
-    exact ⟨e, k, h1, h2, h1 ▸ h2.count, h5 trivial⟩
+    exact ⟨e, k, h1, h2, h1 ▸ h2.count⟩
   have hex : ∃ x, IsMod #[.addr (.val p), .addr (.val q)] m x := by
     by_cases h63 : 2 ^ 63 ≤ a
-    · obtain ⟨_, k, -, -, h⟩ := hcnt h63
-      exact ⟨(p, a, b, k), q, rfl, hma, hmb, fun _ => h⟩
+    · obtain ⟨-, k, -, -, hk⟩ := hcnt h63
+      exact ⟨(p, a, b, k), q, rfl, hma, hmb, fun _ => hk⟩
     · exact ⟨(p, a, b, 0), q, rfl, hma, hmb, fun h => absurd h h63⟩
   have hs := Classical.choose_spec hex
   generalize hx : Classical.choose hex = x at hs
@@ -175,8 +185,11 @@ theorem mMod_cnt : CFn2 cntRep (mMod w) BigArg (· % ·) := by
   by_cases hM : ModArg a' b'
   · rw [ite_eq_left hM]
     obtain ⟨e, k', h5, h6, h7⟩ := hcnt hM.1
-    obtain ⟨h8, h9⟩ := h4 hM.1
-    obtain rfl : k' = k := by have := bytesVal_unique h7.1 h8; omega
+    have h8 : BytesVal m p.address.toNat 4 (k + 1) := h4 hM.1
+    obtain rfl : k' = k := by have := bytesVal_unique h7 h8; omega
+    by_cases h9 : k' + 2 < 2 ^ 32
+    case neg => exact .inl ⟨none, by rw [ite_eq_right h9]⟩
+    rw [ite_eq_left h9]
     have hsz := h6.size
     have hlt := RcMain.Free.objAt_lt h6.obj
     have hsm := putB_same m p.address.toNat (cntB (k' + 2)) 4 (by omega)
@@ -208,8 +221,9 @@ theorem mMod_cnt : CFn2 cntRep (mMod w) BigArg (· % ·) := by
 
 /-- **The model runtime meets the contract of counted numbers**, in every world. -/
 theorem mRt_cnt (w : W) : RtCnt cntRep (mRt w) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun m x hinv _ => ?_, fun m x y hinv => ?_, ?_, ?_, ?_, fun o => ?_,
-    ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun m x hinv _ => ?_, fun m x y hinv => ?_, ?_, fun o => ?_,
+    natCalls_cases (cfnN_two ?_) (cfnN_two ?_) (cfnN_two ?_) ?_ fun e he =>
+      cfnN_fail fun _ _ => ⟨none, by rw [mRt_kernels w e he]⟩⟩
   · rw [mRt_add]; exact mOp2_cnt fun _ _ h => h
   · rw [mRt_sub]; exact mOp2_cnt fun _ _ h => h
   · rw [mRt_mul]; exact mOp2_cnt fun _ _ _ => trivial
@@ -226,12 +240,12 @@ theorem mRt_cnt (w : W) : RtCnt cntRep (mRt w) := by
     exact mRun_cnt hinv ⟨x, y, rfl, rfl⟩ fun n' ⟨x', y', h1, h2⟩ => by
       have : x = x' ∧ y = y' := by simpa using h1
       rw [h2, this.1, this.2]
-  · rw [mRt_pow]; exact mOp2_cnt fun _ _ h => h
-  · rw [mRt_shiftl]; exact mOp2_cnt fun _ _ h => h
   · rw [mRt_shiftr]; exact mOp2_cnt fun _ _ _ => trivial
   · rw [mRt_bit]; exact mOp2_cnt fun _ _ h => h
+  · rw [mRt_pow]; exact mOp2_cnt fun _ _ h => h
+  · rw [mRt_shiftl]; exact mOp2_cnt fun _ _ h => h
   · rw [mRt_gcd]; exact mOp2_cnt fun _ _ h => h
-  · rw [mRt_log2]; exact mOp1_cnt
+  · rw [mRt_log2]; exact mOp1_cnt (op := fun | [a] => Nat.log2 a | _ => 0)
 
 /-- **`pg_free_big` of the model runtime** frees every counted number. -/
 theorem mFreeBig_ok : FreeBigOK mFreeBig := by

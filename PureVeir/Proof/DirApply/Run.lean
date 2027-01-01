@@ -467,6 +467,63 @@ theorem dirBs_run {k : Nat} (hk : k ∈ dirAr) {c x fp : Nat} {ws : List Nat} (h
       Option.bind_some, hr, b3, show (dirBc pd k).args = [] from rfl, bindInto]
     rfl
 
+/-- `dirIncs_run` with increments that may fail. -/
+theorem dirIncs_runF {k : Nat} (hk : k ∈ dirAr) {c x fp : Nat} {ws : List Nat} (hlen : ws.length + 1 = k)
+    {I : Nat → MemoryState → Prop}
+    (hI : ∀ i (h : i < ws.length) m, I i m →
+      OkOrFail (call (sym "pg_inc") #[wv ws[i]] m) fun s => (∃ v, s.2 = #[v]) ∧ I (i + 1) s.1) :
+    ∀ j, j ≤ ws.length → ∀ (r : Regs) (m : MemoryState), DirRegs k c x fp ws r → I 0 m →
+      OkOrFail (execOps T call ((List.range j).map fun i => .call (dn k s!"i{i}") .ptr "pg_inc" [(dn k s!"f{i}", .ptr)])
+        (r, m)) fun s => DirRegs k c x fp ws s.1 ∧ I j s.2
+  | 0, _, r, m, h, h0 => .inr ⟨_, rfl, h, h0⟩
+  | j + 1, hj, r, m, h, h0 => by
+    rw [List.range_succ, List.map_append, execOps_append]
+    refine OkOrFail.bind (dirIncs_runF hk hlen hI j (by omega) r m h h0) ?_
+    rintro ⟨r1, m1⟩ ⟨h1, h2⟩
+    have hk8 := (lt_of_dirAr hk).2
+    simp only at h1 h2
+    simp only [List.map_cons, List.map_nil, execOps_cons, execOps_nil, execOp, List.mapM_cons, List.mapM_nil,
+      h1.f j (by omega), Option.pure_def, Option.bind_eq_bind, Option.bind_some]
+    refine OkOrFail.bind (Q := fun s => DirRegs k c x fp ws s.1 ∧ I (j + 1) s.2) ?_ fun s hs => .inr ⟨s, rfl, hs⟩
+    refine OkOrFail.bind (hI j (by omega) m1 h2) ?_
+    rintro ⟨m2, _⟩ ⟨⟨v, rfl⟩, h5⟩
+    exact .inr ⟨_, rfl, h1.set (dnames k hk j (List.mem_range.2 (by omega))).1.2.2 fun i hi =>
+      Ne.symm ((dnames k hk i (List.mem_range.2 (by omega))).2 j (List.mem_range.2 (by omega))).2.2, h5⟩
+
+/-- `dirBs_run` with increments that may fail. -/
+theorem dirBs_runF {k : Nat} (hk : k ∈ dirAr) {c x fp : Nat} {ws : List Nat} (hlen : ws.length + 1 = k)
+    {I : Nat → MemoryState → Prop}
+    (hI : ∀ i (h : i < ws.length) m, I i m →
+      OkOrFail (call (sym "pg_inc") #[wv ws[i]] m) fun s => (∃ v, s.2 = #[v]) ∧ I (i + 1) s.1)
+    {Q : MemoryState → Prop}
+    (hD : ∀ m, I ws.length m → OkOrFail (call (sym "pg_dec") #[wv c] m) fun r => r.2 = #[wv c] ∧ Q r.1)
+    {r : Regs} {m : MemoryState} (h : DirRegs k c x fp ws r) (h0 : I 0 m) (f : Nat) :
+    (∃ op, runFrom T call (dirBs pd) (f + 1) (dirBs' k).ops.toList (dirBs' k).term r m = .fail op) ∨
+    ∃ r' m', DirRegs k c x fp ws r' ∧ Q m' ∧
+      runFrom T call (dirBs pd) (f + 1) (dirBs' k).ops.toList (dirBs' k).term r m =
+        runFrom T call (dirBs pd) f (dirBc pd k).ops.toList (dirBc pd k).term r' m' := by
+  obtain ⟨-, -, -, n1, n2⟩ := dnames1 k hk
+  have hk8 := (lt_of_dirAr hk).2
+  obtain ⟨-, -, -, b3⟩ := dirB_of (pd := pd) hk
+  rcases dirIncs_runF (T := T) hk hlen hI ws.length (Nat.le_refl _) r m h h0 with ⟨op, hop⟩ | ⟨⟨r1, m1⟩, h3, h1, h2⟩
+  · refine .inl ⟨op, ?_⟩
+    simp only [runFrom, dirBs', mkBlock, show k - 1 = ws.length by omega, execOps_append, hop]
+    rfl
+  simp only at h1 h2
+  rcases hD m1 h2 with ⟨op, hop⟩ | ⟨⟨m2, rs⟩, hr, hrs, hQ⟩
+  · refine .inl ⟨op, ?_⟩
+    simp only [runFrom, dirBs', mkBlock, show k - 1 = ws.length by omega, execOps_append, h3, Interp.bind_ok,
+      execOps_cons, execOp, List.mapM_cons, List.mapM_nil, h1.x0, Option.pure_def, Option.bind_eq_bind,
+      Option.bind_some, hop]
+    rfl
+  · simp only at hrs hQ
+    subst hrs
+    refine .inr ⟨r1.set (dn k "r2") (wv c), m2, h1.set n1 fun i hi => (n2 i (List.mem_range.2 (by omega))).2, hQ, ?_⟩
+    simp only [runFrom, dirBs', mkBlock, show k - 1 = ws.length by omega, execOps_append, h3, Interp.bind_ok,
+      execOps_cons, execOps_nil, execOp, List.mapM_cons, List.mapM_nil, h1.x0, Option.pure_def, Option.bind_eq_bind,
+      Option.bind_some, hr, b3, show (dirBc pd k).args = [] from rfl, bindInto]
+    rfl
+
 theorem mapM_f {k : Nat} {ws : List Nat} {r : Regs}
     (h : ∀ i (h : i < ws.length), r (dn k s!"f{i}") = some (wv ws[i])) :
     ∀ j, j ≤ ws.length → ((List.range j).map fun i => (dn k s!"f{i}", MTy.ptr)).mapM (fun a => r a.1) =

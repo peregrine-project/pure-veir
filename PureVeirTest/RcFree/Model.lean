@@ -131,7 +131,8 @@ def isRep (r : Except String Rep) (val allocated live : Nat) (cnt : Bool := true
 #guard isRep (new shlDs) (2 ^ 133) 4 2
 #guard isRep (new ltDs) (2 ^ 126) 5 2
 #guard isRep (new leDs) (2 ^ 63) 7 2
-#guard isRep (new factDs) 15511210043330985984000000 29 2
+/- `25!`: the products up to `20!` are below `2^63` and allocate nothing. -/
+#guard isRep (new factDs) 15511210043330985984000000 15 2
 #guard isRep (new loopDs) loopVal 96 0
 
 /-! The result of the runtime is its argument (`a % 0`). -/
@@ -142,10 +143,10 @@ def isRep (r : Except String Rep) (val allocated live : Nat) (cnt : Bool := true
 
 /-! The runtime of the full number-runtime development as it is, with the new `pg_dec`: the numbers have count 0, nothing is freed. -/
 
-#guard isRep (rep decFnNLit E0 factDs [] bigBs bigN) 15511210043330985984000000 29 29 false
+#guard isRep (rep decFnNLit E0 factDs [] bigBs bigN) 15511210043330985984000000 15 15 false
 
 /-! The runtime with counted numbers and the `pg_dec` of `compileProgRC`: the numbers are not freed. -/
 
-#guard isRep (rep decFnLit Ec factDs [] bigBs bigN) 15511210043330985984000000 29 10 false
+#guard isRep (rep decFnLit Ec factDs [] bigBs bigN) 15511210043330985984000000 15 10 false
 
 end PureVeirTest.RcFree

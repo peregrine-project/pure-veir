@@ -36,8 +36,8 @@ structure DivCallsC (call : CallOracle) : Prop where
   shl1 : Shl1Spec (call (sym "pg_limbs_shl1"))
   loop : DivLoopSpec (call (sym "pg_div_loop"))
 
-/-- The count of the number object `a`, with room for one more. -/
-def HasCount (m : MemoryState) (a : Nat) : Prop := a % 2 = 0 → ∃ k, BytesVal m a 4 (k + 1) ∧ k + 2 < 2 ^ 32
+/-- The count of the number object `a`, a 32-bit word of 1 or more. -/
+def HasCount (m : MemoryState) (a : Nat) : Prop := a % 2 = 0 → ∃ k, BytesVal m a 4 (k + 1) ∧ k + 1 < 2 ^ 32
 
 /-- The argument `a` is returned with one more in its count; nothing else changes. -/
 def ArgInc (m : MemoryState) (a n : Nat) (r : MemoryState × Array RuntimeValue) : Prop :=
@@ -72,7 +72,8 @@ abbrev DmQC (a : Nat) (m : MemoryState) (w : Bool) (as bs : List Nat) (r : Runti
 
 /-- Divisor 0, or dividend below the divisor. -/
 theorem dmSmallC_enters {sg32 : IntegerType.Signedness}
-    (hT32 : (T (.i 32)).val = .integerType ⟨32, sg32⟩) (hinv : HeapInv m) (hnla : NLA m) (ha : a < 2 ^ 64)
+    (hT32 : (T (.i 32)).val = .integerType ⟨32, sg32⟩)
+    (halloc : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a m) (hinv : HeapInv m) (hnla : NLA m) (ha : a < 2 ^ 64)
     (hva : ViewC m a as) (hc : w = false → HasCount m a)
     (h : lval bs = 0 ∨ lval as < lval bs) (h' : lval bs = 0 ∨ as.length < bs.length) {regs : Regs}
     (r1 : regs "a" = some (argPtr a)) :
@@ -100,6 +101,7 @@ theorem dmSmallC_enters {sg32 : IntegerType.Signedness}
     have b1 : blockOf (divModFnC name false).blocks "small" = some (dmSmallC false) := rfl
     have b2 : blockOf (divModFnC name false).blocks "inc" = some dmInc := rfl
     have b3 : blockOf (divModFnC name false).blocks "same" = some dmSame := rfl
+    have b4 : blockOf (divModFnC name false).blocks "ovf" = some dmOvf := rfl
     simp only [Enters, b1, dmSmallC, isObjOps]
     run_ops [bindInto]
     refine Safe.step ?_
@@ -114,22 +116,41 @@ theorem dmSmallC_enters {sg32 : IntegerType.Signedness}
       have hs : ScalarAt (enter m) a 4 (k + 1) := ⟨hk.1, by simpa using hb, hk.2⟩
       have hne : a ≠ 0 := live_ne_zero hinv' (LiveHolds.of_heapHolds hb) (by decide)
       have hlt := hb.lt
-      obtain ⟨m', hst, hsc, -⟩ := store_count hs hne hk2
       have hld := llvmLoad_i32_of_scalarAt hs hne hT32
-      have hw : Writes (enter m) m' a 4 := writes_llvmStore hst ha (by simp [storeBytes]; omega)
       have hadd : LLVM.Int.add (.val (BitVec.ofNat 32 (k + 1))) (.val (BitVec.ofNat 32 1)) =
           .val (BitVec.ofNat 32 (k + 2)) := by
         simp [LLVM.Int.add, Id.run, ofNat32_add_one]
       simp only [Enters, b2, dmInc]
       run_ops [bindInto]
       refine Safe.step ?_
-      run_ops [r1, hld, hadd, hst]
-      refine .ok ?_
-      simp only [Exits, Enters, b3, dmSame]
-      run_ops [bindInto]
-      refine Safe.step (.ok ⟨argPtr a, by run_ops [r1], .inr ⟨⟨rfl, h1, ?_, writes_return hnla hw, k, hk,
-        hsc.1, hsc.2.2⟩, rfl, h1, h'⟩⟩)
-      rw [h0]; exact hN
+      by_cases hroom : k + 2 < 2 ^ 32
+      · obtain ⟨m', hst, hsc, -⟩ := store_count hs hne hroom
+        have hw : Writes (enter m) m' a 4 := writes_llvmStore hst ha (by simp [storeBytes]; omega)
+        have hnz := ofNat32_succ_ne_zero (k := k + 1) hroom
+        run_ops [r1, hld, hadd, hst]
+        refine .ok ⟨False, inferInstance, by
+          simp [argBit, LLVM.Int.icmp, LLVM.IntPred.eval, hnz, Id.run], fun h => h.elim, fun _ => ?_⟩
+        simp only [Enters, b3, dmSame]
+        run_ops [bindInto]
+        refine Safe.step (.ok ⟨argPtr a, by run_ops [r1], .inr ⟨⟨rfl, h1, ?_, writes_return hnla hw, k, hk,
+          hsc.1, hsc.2.2⟩, rfl, h1, h'⟩⟩)
+        rw [h0]; exact hN
+      · -- the `2^32`-th reference: the new count is 0, and the allocator refuses
+        have hz : BitVec.ofNat 32 (k + 2) = BitVec.ofNat 32 0 := by
+          have : k + 2 = 2 ^ 32 := by omega
+          rw [this]; rfl
+        obtain ⟨m', hst, -, -⟩ := store_count hs hne (c := 0) (by decide)
+        rw [← hz] at hst
+        run_ops [r1, hld, hadd, hst]
+        refine .ok ⟨True, inferInstance, by
+          simp [argBit, LLVM.Int.icmp, LLVM.IntPred.eval, hz, Id.run], fun _ => ?_,
+            fun h => (h trivial).elim⟩
+        simp only [Enters, b4, dmOvf]
+        run_ops [bindInto]
+        refine Safe.step ?_
+        run_ops []
+        refine okOrFail_call (P := fun _ => False) [argWord (2 ^ 64 - 1)] (by run_ops [])
+          (.inl ⟨none, by rw [halloc]; exact pgAlloc_max_fail _ rfl⟩) fun _ _ h => h.elim
     · -- a box
       simp only [Enters, b3, dmSame]
       run_ops [bindInto]
@@ -497,7 +518,7 @@ theorem divModFnC_case {sg sg32 : IntegerType.Signedness}
     refine ⟨_, rfl, ?_⟩
     run_ops [List.headD_cons, word_eq hv (show 0 < 2 ^ 64 by decide)]
     refine .ok ⟨v = 0, inferInstance, by run_ops [argBit], fun h0 => ?_, fun h0 => ?_⟩
-    · exact dmSmallC_enters hT32 hinv hnla ha hva hcn (.inl (by rw [lval_singleton]; exact h0))
+    · exact dmSmallC_enters hT32 hC.mul.limb.alloc hinv hnla ha hva hcn (.inl (by rw [lval_singleton]; exact h0))
         (.inl (by rw [lval_singleton]; exact h0))
         (by run_ops [])
     · exact dmShortC_enters hC hinv hnla ha hva (by omega) hv (by run_ops []) (by run_ops [])
@@ -509,7 +530,7 @@ theorem divModFnC_case {sg sg32 : IntegerType.Signedness}
     run_ops [word_ult (show as.length < 2 ^ 64 by omega) (show bs.length < 2 ^ 64 by omega)]
     refine .ok ⟨as.length < bs.length, inferInstance, by run_ops [argBit], fun h2 => ?_,
       fun h2 => ?_⟩
-    · exact dmSmallC_enters hT32 hinv hnla ha hva hcn
+    · exact dmSmallC_enters hT32 hC.mul.limb.alloc hinv hnla ha hva hcn
         (.inr (lval_lt_of_length_lt hva.limbs (hvb.norm (by omega)) h2)) (.inr h2) (by run_ops [])
     simp only [Enters, b3, dmSize]
     run_ops [bindInto]

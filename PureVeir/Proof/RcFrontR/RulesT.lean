@@ -13,7 +13,7 @@ import all Lean.Compiler.LCNF.Basic
 # The rules of reset, reuse and of the release of a token with number objects
 
 The text of `RcReuse/RulesT.lean` over the heap of `RcFrontR/Heap.lean`. What does not mention the heap
-(`PZ`, `varState_dead`, `sim_fapG`, `selK_eq_filter`) is that of the reuse development.
+(`PZ`, `varState_dead`, `sim_fapG`) is that of the reuse development.
 -/
 
 @[expose] public section
@@ -27,9 +27,9 @@ attribute [local instance] rankAny
 /-- The lemmas about `Held` carry an argument that they do not use. -/
 local instance liveRulesT : PureVeir.Proof.RcMain.Live.LiveB := ⟨False, 0⟩
 
-export PureVeir.Proof.RcMain.Live.Reu (PZ varState_dead sim_fapG selK_eq_filter)
+export PureVeir.Proof.RcMain.Live.Reu (PZ varState_dead sim_fapG)
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [NumM] [LiveB] [BorB]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [NumM] [LiveB] [BorB] [CntBound]
 
 /-- The invariant with the facts `Z`. -/
 def CntInvZ (R : RtCtx) (M : MemoryState) (U : List CEnt) (env : Compiler.Env) (ρ : IEnv)
@@ -38,7 +38,7 @@ def CntInvZ (R : RtCtx) (M : MemoryState) (U : List CEnt) (env : Compiler.Env) (
   ∃ L Bw, ListRel (VarAddr env regs) O L ∧ ListRel (VarAddr env regs) V Bw ∧
     CMem U (fun K G m₀ => VS R M O V W env ρ regs K G m₀ ∧ PZ env regs Z m₀) (L ++ Tx) Bw B m
 
-theorem CntInv.toZ {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv}
+theorem CntInv.toZ {R : RtCtx} [KindsK R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv}
     {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B : Nat} {regs : Regs} {m : MemoryState}
     (h : CntInv R M U env ρ O V W Tx B regs m) : CntInvZ R M U env ρ O V W [] Tx B regs m := by
   obtain ⟨L, Bw, h1, h2, h3⟩ := h
@@ -52,7 +52,7 @@ def CntPreZ (R : RtCtx) (M : MemoryState) (env : Compiler.Env) (ρ : IEnv) (O V 
   | [] => CntPreE R M env ρ O V W Tx B
   | t :: Z => fun _ n regs m => ∃ U, NamesBelow env n ∧ CntInvZ R M U env ρ O V W (t :: Z) Tx B regs m
 
-theorem CntPreZ.toZ {R : RtCtx} [NoKinds R] {M : MemoryState} {env : Compiler.Env} {ρ : IEnv}
+theorem CntPreZ.toZ {R : RtCtx} [KindsK R] {M : MemoryState} {env : Compiler.Env} {ρ : IEnv}
     {O V : List FVarId} {W : List (FVarId × Nat)} {Z : List (FVarId × FVarId × Nat)} {Tx : List Nat} {B : Nat}
     {bs : List MBlock} {n : Nat} {regs : Regs} {m : MemoryState}
     (h : CntPreZ R M env ρ O V W Z Tx B bs n regs m) :
@@ -62,9 +62,10 @@ theorem CntPreZ.toZ {R : RtCtx} [NoKinds R] {M : MemoryState} {env : Compiler.En
   | cons t Z => exact h
 
 section
-variable {R : RtCtx} [NoKinds R] [CntR R] {O V O' V' : List FVarId} {W : List (FVarId × Nat)}
+variable {R : RtCtx} [KindsK R] [CntR R] {O V O' V' : List FVarId} {W : List (FVarId × Nat)}
   {M m m₀ m₀' : MemoryState} {env : Compiler.Env} {ρ : IEnv} {regs regs' : Regs} {n : Nat} {K G G' : List CEnt}
 
+omit [CntBound] in
 /-- `VS.keep` for references `T` of live objects, not only for those of the running code. -/
 theorem VS.keepH {X : List Nat} {U : List CEnt} {D Tk T : List Nat} (h : VS R M O V W env ρ regs K G m₀)
     (hv : CountViewD (U.map CEnt.a) D m₀ m) (hh : Free.CHeapX X U m G Tk) (hcl : CClosed G Tk)
@@ -86,13 +87,13 @@ end
 /-- **A projection before a reset**: as `sim_oproj_cntJ`, and the fact that `y` holds the field `i` of `x`
     is added to `Z`. -/
 theorem sim_oprojZ_cntJ {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPointerType pa)
-    {R : RtCtx} [NoKinds R] {M : MemoryState} {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId}
+    {R : RtCtx} [KindsK R] {M : MemoryState} {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId}
     {W : List (FVarId × Nat)} {Z : List (FVarId × FVarId × Nat)} {Tx : List Nat}
     {B : Nat} {d : LetDecl .impure} {k : Code .impure} {i : Nat} {x : FVarId} {q : String}
     {ci : CtorInfo} {objs : List IVal} {sc : List (Nat × Nat)} {w : IVal}
     (hval : d.value = .oproj i x) (hty : rtyOf d.type = .ok .obj)
     (hq : env.vars[x]? = some (q, .obj)) (hx : ρ.find? x = some (.ctor ci objs sc)) (htag : ci.cidx < 245)
-    (hw : objs[i]? = some w) (hfc : IVal.FirstClass w) (hacc : x ∈ O)
+    (hpl : CtorPlain R ci) (hw : objs[i]? = some w) (hfc : IVal.FirstClass w) (hacc : x ∈ O)
     (hyO : d.fvarId ∉ O) (hyV : d.fvarId ∉ V) (hyY : d.fvarId ∉ BorB.Y) (hyW : d.fvarId ∉ W.map Prod.fst)
     (hyZ : ∀ t ∈ Z, t.1 ≠ d.fvarId ∧ t.2.1 ≠ d.fvarId) {Q : RuntimeValue → MemoryState → Prop}
     (ihk : ∀ r, CTripleJ ctx T call Φ
@@ -119,7 +120,7 @@ theorem sim_oprojZ_cntJ {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPoint
         ∃ m₀ D G K L Bw, g ∈ G ∧ ListRel (VarAddr env regs₀) O L ∧ ListRel (VarAddr env regs₀) V Bw ∧
           CountViewD (U.map CEnt.a) D m₀ m₁ ∧ HeapInv m₀ ∧
           (VS R M O V W env ρ regs₀ K G m₀ ∧ PZ env regs₀ Z m₀) ∧
-          CHeap K U m₁ G (L ++ Tx) ∧ CClosed G (L ++ Tx) ∧ total G (L ++ Tx) + B < 2 ^ 32 ∧
+          CHeap K U m₁ G (L ++ Tx) ∧ CClosed G (L ++ Tx) ∧ total G (L ++ Tx) + B < CntBound.W ∧
           (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (L ++ Tx) ++ G.flatMap CEnt.ws) ∧ RObj R m₀ w g.ws[i] ∧
           NamesBelow env n₀ ∧ VarAddr env regs₀ x g.a ∧ PtrAt m₀ (g.a + ctorObjOff i) g.ws[i]
     refine CTripleJ.bind (Q' := fun bs r n regs m => Qin r n regs m) (fun bs => ?_) fun r => ?_
@@ -148,7 +149,7 @@ theorem sim_oprojZ_cntJ {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPoint
       obtain ⟨hhdr, -, hlen, -, -⟩ : HeaderAt m₀ p ci.cidx ci.size ∧
           HeapHolds m₀ p (ctorBytes ci.size ci.usize ci.ssize) ∧ objs.length = ci.size ∧
           RFields R m₀ objs (p + ctorObjOff 0) ∧ ScalarsAt R m₀ p ci sc := by
-        rw [RObj_ctorN] at hrel'
+        rw [RObj_ctor (hpl _ _)] at hrel'
         rcases hrel' with ⟨-, -, -, hos, -⟩ | ⟨h1, h2, h3, h4, h5, -⟩
         · rw [hos] at hiobjs; simp at hiobjs
         · exact ⟨h1, h2, h3, h4, h5⟩
@@ -167,7 +168,7 @@ theorem sim_oprojZ_cntJ {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPoint
         have h8 := hc.obj.scalarAt (b := g.a + 8 + 8 * i) (k := 8) (by omega) (by omega) (hc.fields i hi)
         unfold ctorObjOff
         rwa [show g.a + (8 + 8 * i) = g.a + 8 + 8 * i by omega]
-      obtain ⟨P', hP', q'', hq'', hrw⟩ := field_of_rv hrel₀ hw
+      obtain ⟨P', hP', q'', hq'', hrw⟩ := field_of_rv hrel₀ hw hpl
       cases hP'
       rw [hP] at hq''
       have hq''m := hv.ptrAt hq'' (hch.udisj.rcAvoid hgU (by unfold ctorObjOff; omega)
@@ -211,14 +212,14 @@ theorem sim_oprojZ_cntJ {pa : LLVM.PointerType} (hTp : (T .ptr).val = .llvmPoint
 
 /-- **The rule of a reset** `let w := f x` with the mask `M`: the reference of `x` is released, the
     variables `zs` that hold the fields in the mask become owned, `w` is a token variable. -/
-theorem sim_resetM_cntJ {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M₀ : MemoryState} {env : Compiler.Env} {ρ : IEnv}
+theorem sim_resetM_cntJ {R : RtCtx} [KindsK R] [CntR R] {Pg : IProg} {M₀ : MemoryState} {env : Compiler.Env} {ρ : IEnv}
     {O V V' zs : List FVarId} {W : List (FVarId × Nat)} {Z : List (FVarId × FVarId × Nat)} {Tx : List Nat}
     {B Bk n M : Nat} {d : LetDecl .impure} {k : Code .impure} {f : Name} {x : FVarId} {fd : Decl .impure}
-    {q : String} {ci : CtorInfo} {os : List IVal} {v : IVal}
+    {q : String} {v₀ v : IVal}
     (hprog : ctx.prog = Pg) (hloop : ctx.loop = none) (hval : d.value = .fap f #[.fvar x])
     (hty : rtyOf d.type = .ok .obj) (hsig : SigT Pg f fd [.obj] .obj) (hspec : ResetSpecC call f n M)
-    (hq : env.vars[x]? = some (q, .obj)) (hx : ρ.find? x = some (.ctor ci os []))
-    (hn0 : 0 < n) (hcn : ci.size = n) (htag : ci.cidx < 245)
+    (hq : env.vars[x]? = some (q, .obj)) (hx : ρ.find? x = some v₀) (hv₀ : RArg n M v₀)
+    (hpl : ∀ ci os, v₀ = .ctor ci os [] → CtorPlain R ci)
     (hzs : ListRel (fun z i => (z, x, i) ∈ Z ∧ z ∈ V) zs ((List.range n).filter M.testBit))
     (hTx : ∀ a ∈ BorB.T0, a ∈ Tx)
     (hRC : ∀ z v, z ∈ zs ∨ z ∈ O ∨ z ∈ BorB.Y → ρ.find? z = some v → IVal.FirstClass v → SVal v)
@@ -234,7 +235,7 @@ theorem sim_resetM_cntJ {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M₀ : Me
       ListRel (VarAddr env regs) V' Bw ∧ (∀ q ∈ Bw, q ∈ L') ∧ TokRes K n p K' ∧
       CountViewD (U'.map CEnt.a) D' m₀' m ∧ HeapInv m₀' ∧ VS R M₀ (zs ++ O) V' W env ρ regs K G' m₀' ∧
       CHeap K' U' m G' (Lz ++ (L' ++ Tx)) ∧ CClosed G' (Lz ++ (L' ++ Tx)) ∧
-      total G' (Lz ++ (L' ++ Tx)) + Bk < 2 ^ 32
+      total G' (Lz ++ (L' ++ Tx)) + Bk < CntBound.W
   refine sim_fapG (xs := [x]) (Post := Post) hprog hloop hval hty (by simp)
     (by simpa using ⟨q, hq⟩) hsig (by simp) (by simp)
     (fun bs n regs m h => by obtain ⟨U, h1, -⟩ := h.toZ; exact h1) (fun bs n₀ regs m h => ?_) fun r => ?_
@@ -243,13 +244,18 @@ theorem sim_resetM_cntJ {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M₀ : Me
     | cons hxa hO' =>
     rename_i a L'
     refine ⟨[a], .cons hxa .nil, ?_⟩
-    have hrx := hvs.1.robj (hvs.acc (.inl List.mem_cons_self)) hxa hx trivial
-    obtain ⟨g, hg, rfl, hc, hwl, -, htg, -, -⟩ := ctor_shape hv hch.toCHeapX hcl (by omega) htag
-      List.mem_cons_self hrx
-    have hgU := hch.sub g hg
+    have hrx := hvs.1.robj (hvs.acc (.inl List.mem_cons_self)) hxa hx (RcMain.Live.Reu.RArg.firstClass hv₀)
     -- the variables `zs` hold the fields in the mask
-    have hLz : ListRel (VarAddr env regs) zs (selK g M true (List.range n)) := by
-      have h1 := selK_eq_filter (g := g) (n := n) (M := M) (by omega)
+    obtain ⟨Lz, hsh, hLz, hLm⟩ : ∃ Lz, RShape G m a n M Lz ∧ ListRel (VarAddr env regs) zs Lz ∧
+        ∀ b ∈ Lz, b ∈ G.flatMap CEnt.ws := by
+      rcases rarg_shape hv hch.toCHeapX hcl hv₀ List.mem_cons_self hrx hpl with
+        ⟨hodd, hM⟩ | ⟨g, hg, tg, rfl, hc, htg, h245, hM⟩
+      · rw [filter_maskOK hM] at hzs
+        cases hzs
+        exact ⟨[], .inl ⟨hodd, rfl⟩, .nil, fun _ h => by cases h⟩
+      refine ⟨_, .inr ⟨g, hg, tg, rfl, htg, h245, hM, rfl⟩, ?_, fun b hb => List.mem_flatMap.mpr ⟨g, hg, mem_selK hb⟩⟩
+      have hgU := hch.sub g hg
+      have h1 := selK_eq_filterM hM
       have key : ∀ {zs : List FVarId} {is : List Nat} {as : List Nat},
           ListRel (fun z i => (z, x, i) ∈ Z ∧ z ∈ V) zs is →
           ListRel (fun i a => ∃ h : i < g.ws.length, a = g.ws[i]) is as →
@@ -269,9 +275,9 @@ theorem sim_resetM_cntJ {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M₀ : Me
           rw [← hc.field_view hv hch.udisj.toOld hgU hi h4]
           exact .cons h5 (ih h2)
       exact key hzs h1
-    have hzl : zs.length = (selK g M true (List.range n)).length := listRel_length hLz
+    have hzl : zs.length = Lz.length := listRel_length hLz
     obtain ⟨Bw, hV'r, hBw'⟩ := forall₂_sub hO' V' hV'
-    refine (hspec.spec K U G g (L' ++ Tx) Bk ci.cidx m m₀ D hv hinv hch hcl hg htg htag (by omega)
+    refine (hspec.spec K U G a Lz (L' ++ Tx) Bk m m₀ D hv hinv hch hcl (let ⟨_, _, _, h⟩ := hxa; h) hsh
       (by simp only [List.cons_append] at hb; omega)).mono ?_
     rintro r ⟨p, hr2, hplt, U', m₀', D', G', K', htr, hv', hinv', hk, hch', hcl', hb'⟩
     refine ⟨p, hr2, hplt, _, L', Bw, U', m₀', D', G', K, K', hLz, hO', hV'r, hBw', htr, hv', hinv', ?_,
@@ -280,7 +286,7 @@ theorem sim_resetM_cntJ {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M₀ : Me
       (fun b hb => List.mem_append_right _ (List.mem_append_right _ (hTx b hb))) (fun b hb => ?_) hk
       (fun y hy => ?_) (fun y hy b hyb => ?_) (fun y v hy => hRC y v ?_)
     · rcases List.mem_append.mp hb with hb | hb
-      · exact hcl b (List.mem_append_right _ (List.mem_flatMap.mpr ⟨g, hg, mem_selK hb⟩))
+      · exact hcl b (List.mem_append_right _ (hLm b hb))
       · exact hcl b (List.mem_append_left _ (List.mem_cons_of_mem _ hb))
     · rcases hy with hy | hy
       · rcases List.mem_append.mp hy with hy | hy
@@ -326,7 +332,7 @@ theorem sim_resetM_cntJ {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M₀ : Me
     · exact ⟨some g :: ks, .cons ⟨hw, hsz⟩ hks, by simpa using hperm.cons g⟩
 
 /-- **The rule of a reuse** `let y := f w ys` with the token variable `w`. -/
-theorem sim_reuse_cntJ {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
+theorem sim_reuse_cntJ {R : RtCtx} [KindsK R] [CntR R] {Pg : IProg} {M : MemoryState} {U : List CEnt} {env : Compiler.Env}
     {ρ : IEnv} {ys O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B n : Nat}
     {d : LetDecl .impure} {k : Code .impure} {f : Name} {args : Array (Arg .impure)} {w : FVarId}
     {vs : List IVal} {fd : Decl .impure} {ps : List RTy} {ci : CtorInfo} {t : Nat}
@@ -336,7 +342,7 @@ theorem sim_reuse_cntJ {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M : Memory
     (hspec : ReuseSpecC R call f t n)
     (hxv : ListRel (fun x v => ρ.find? x = some v ∧ IVal.FirstClass v) ys vs)
     (hxo : ∀ x ∈ w :: ys, ∃ q, env.vars[x]? = some (q, .obj)) (hyn : ys.length = n)
-    (hci : ci.cidx = t) (hcn : ci.size = n) (hus : ci.usize = 0) (hss : ci.ssize = 0)
+    (hci : ci.cidx = t) (hcn : ci.size = n) (hus : ci.usize = 0) (hss : ci.ssize = 0) (hpl : CtorPlain R ci)
     (hTx : ∀ a ∈ BorB.T0, a ∈ Tx) (hrc : SVals vs)
     (hRC : ∀ z v, z ∈ O ∨ z ∈ V ∨ z ∈ BorB.Y → ρ.find? z = some v → IVal.FirstClass v → SVal v)
     (hyO : d.fvarId ∉ O) (hyV : d.fvarId ∉ V) (hyY : d.fvarId ∉ BorB.Y)
@@ -353,7 +359,7 @@ theorem sim_reuse_cntJ {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M : Memory
       CountViewD (U'.map CEnt.a) D' m₀' m ∧ HeapInv m₀' ∧ VS R M O V W env ρ regs K G' m₀' ∧
       RObj R m₀' (.ctor ci vs []) p ∧
       CHeap K U' m G' (p :: (L' ++ Tx)) ∧ CClosed G' (p :: (L' ++ Tx)) ∧
-      total G' (p :: (L' ++ Tx)) + (B - 1) < 2 ^ 32
+      total G' (p :: (L' ++ Tx)) + (B - 1) < CntBound.W
   refine sim_fapG (xs := w :: ys) (Post := Post) hprog hloop hval hty hargs hxo hsig hps
     (by simpa using hlen) (fun _ _ _ _ h => h.1) (fun bs n₀ regs m h => ?_) fun r => ?_
   · obtain ⟨hnb, L, Bw, hO, hV, m₀, D, G, K, hv, hinv, hvs, hch, hcl, hb, hBw⟩ := h
@@ -379,7 +385,7 @@ theorem sim_reuse_cntJ {R : RtCtx} [NoKinds R] [CntR R] {Pg : IProg} {M : Memory
     have hLlt : ∀ p ∈ Ly, p < 2 ^ 64 := listRel_varAddr_lt hLy
     refine (hspec.spec K₀ K₁ U G a Ly (L' ++ Tx) ci vs m m₀ D hv hinv htr (by omega) (by omega) hLlt
       (fun j h1 h2 => hvs.1.robj (hacc _ (List.getElem_mem (by omega : j < ys.length))) (hgy j (by omega) h2)
-        (hvg j (by omega) h1).1 (hvg j (by omega) h1).2) hrc hci hcn hus hss (hch.permK hK₁) hcl).mono ?_
+        (hvg j (by omega) h1).1 (hvg j (by omega) h1).2) hrc hci hcn hus hss hpl (hch.permK hK₁) hcl).mono ?_
     rintro r ⟨p, hr2, hplt, U', m₀', D', e, hv', hinv', hrw, hch', hcl', htot, hk, hew⟩
     have hBwG : ∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ G.map CEnt.a := fun p hp => by
       rcases hBw p hp with h | h
@@ -447,7 +453,7 @@ theorem CntInv.decTok {sg8 sg : IntegerType.Signedness} (hT8 : (T (.i 8)).val = 
     (hTp : (T .ptr).val = .llvmPointerType pa) (fi : Nat)
     (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fi + 6) decM args m)
     (hfree : FreeOK call)
-    {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv} {O V V' : List FVarId}
+    {R : RtCtx} [KindsK R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv} {O V V' : List FVarId}
     {W : List (FVarId × Nat)} {Tx : List Nat} {B : Nat} {w : FVarId} {n : Nat} {q : String} {regs : Regs}
     {m : MemoryState} {rv : RuntimeValue} (hq : env.vars[w]? = some (q, .obj)) (hr : regs q = some rv)
     (hV' : ∀ y ∈ V', y ∈ O) (hTx : ∀ a ∈ BorB.T0, a ∈ Tx)
@@ -499,7 +505,7 @@ theorem sim_decTok_cntJ {sg8 sg : IntegerType.Signedness} (hT8 : (T (.i 8)).val 
     (hTp : (T .ptr).val = .llvmPointerType pa) (fi : Nat)
     (hdec : ∀ args m, call (sym "pg_dec") args m = runFuncCFG T call (fi + 6) decM args m)
     (hfree : FreeOK call)
-    {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv} {O V V' : List FVarId}
+    {R : RtCtx} [KindsK R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv} {O V V' : List FVarId}
     {W : List (FVarId × Nat)} {Tx : List Nat} {B : Nat} {w : FVarId} {n : Nat} {cc pp : Bool} {o : Option Nat}
     {k : Code .impure} {h : Purity.impure = .impure} {q : String}
     (hq : env.vars[w]? = some (q, .obj)) (hV' : ∀ y ∈ V', y ∈ O) (hTx : ∀ a ∈ BorB.T0, a ∈ Tx)

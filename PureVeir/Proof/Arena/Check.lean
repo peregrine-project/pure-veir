@@ -299,8 +299,10 @@ def stCall (sig : Sig) (Comp : ByteArray → Bool) (s : ASt) (r : String) (rty :
   else if f = "pg_alloc" then
     match args with
     | [(n, _)] => match s.get n with
-      | some (.num lo _ true) =>
-        if 8 ≤ lo && rty = .ptr && r != n then
+      | some (.num lo _ al) =>
+        -- a request of `2^64 - 1` bytes fails (the wrap test of `pg_inc`): the code after it needs no invariant
+        if lo = 18446744073709551615 && rty = .ptr then some s
+        else if al && 8 ≤ lo && rty = .ptr && r != n then
           (({ s.killTag with armed := false } : ASt).set r .hv).map fun s' =>
             { s' with pend := some (r, .raw n), facts := (r, true) :: s'.facts }
         else none

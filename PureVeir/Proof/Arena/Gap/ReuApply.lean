@@ -27,9 +27,14 @@ namespace PureVeir.Proof.RcMain.Live.Reu.Gap
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF PureVeir.Proof.Arena
 
-variable {T : MTy → TypeAttr} {call : CallOracle} [LiveB] [PadC]
+variable {T : MTy → TypeAttr} {call : CallOracle} [LiveB] [PadC] [CntBound]
 
-omit [LiveB] [PadC] in
+omit [LiveB] [CntBound] in
+/-- The allocator of a world with a gap refuses `2^64 - 1` bytes too. -/
+theorem maxFails_of_pad (hal : ∀ a m, call (sym "pg_alloc") a m = pgAlloc a (pad m)) : MaxFails call :=
+  fun m => by rw [hal]; exact pgAlloc_max_fail _ rfl
+
+omit [LiveB] [PadC] [CntBound] in
 theorem cCloPad {c Q : Nat} {m : MemoryState} {e : CEnt} {n : Nat} (h : CClo m e n) :
     CClo (padMem c Q m) e n :=
   ⟨h.even, h.ne0, h.lt, h.len, h.size, objAtPad h.obj, objUniqPad h.uniq, h.count, h.tag, h.nfix, h.fields,
@@ -184,7 +189,7 @@ theorem applySpecC_pap {sg8 sg : IntegerType.Signedness}
       rw [hpush, Array.size_push] at h
       exact List.mem_singleton.mpr (Nat.le_antisymm (Nat.le_of_lt_succ h) hs)
     rw [show fu + 2 * nf + 4 = (fu + 1) + 2 * nf + 3 by omega]
-    exact apPartial_tailS hT8 hT hT16 hTp fi hinc hdec hfree hPar hlt' hg hws (by omega)
+    exact apPartial_tailS hT8 hT hT16 hTp (maxFails_of_pad halloc) fi hinc hdec hfree hPar hlt' hg hws (by omega)
       (hchP.freshX hF5 (fun _ h => nomatch h) (fun i hi => .inr (Nat.le_of_eq (List.mem_singleton.mp hi).symm)) hnewP) hcl hk' hbud hUP hobjm5 hcc5 (hF5.byteVal hccP.tag (by omega)) hd5 hm5 hv5
       hinv5 hext5 hgl5 hobj₀5 hPl (by omega) (by omega) hfr hcp5 hnf5 hx5 hclo hfs hus hrx hlt2
       (fun _ h => (Keep.refl _ Tx m₀).ext hv (fun e he => ⟨_, hch.obj e he⟩) h)
@@ -238,7 +243,7 @@ theorem applySpecC_prog0 {sg8 sg : IntegerType.Signedness}
       rw [← hs] at hspec
       refine ⟨cloBudget (Bf g), fun vc vx => ∃ us'', vc = .pap g us'' ∧ us''.length = (u :: us').length ∧
           Pre g (us'' ++ [vx]),
-        applySpecC_cloN hT8 hT hT16 hTp fi hinc hdec hfree happ (by simp)
+        applySpecC_cloN hT8 hT hT16 hTp (maxFails_of_pad halloc) fi hinc hdec hfree happ (by simp)
           (by have := hbig g hg; omega) (by rw [har g hg, hs]) (by rw [hPar g hg, hs]) hspec,
         ⟨u :: us', rfl, rfl, hpre⟩, ?_⟩
       rw [hle]; simp [cloBudget]

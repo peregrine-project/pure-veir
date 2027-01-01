@@ -19,7 +19,7 @@ The text of `RcReuse/OwnDeriv.lean` for the fragment `RCFragJ` of `RcFrontR/Join
 namespace PureVeir.Proof.RcMain.Free.Reu
 
 open Lean Lean.Compiler.LCNF PureVeir.Impure PureVeir.Compiler
-open PureVeir.Proof.RcMain.Live.Bor (takeL takeL_sound rdB pfT stepO lbC initK JCtx ctxK argsVars_eq mem_selT
+open PureVeir.Proof.RcMain.Live.Bor (takeL takeL_sound rdB pfT stepO lbC initK argsVars_eq mem_selT
   argVals_length lbC_le rdB_mono Dom)
 
 attribute [local instance] rankAny
@@ -27,11 +27,11 @@ attribute [local instance] rankAny
 /-- Some syntactic lemmas of `RcReuse/OwnDeriv.lean` have this parameter, which they do not use. -/
 local instance liveOwn : PureVeir.Proof.RcMain.Live.LiveB := ⟨False, 0⟩
 
-export PureVeir.Proof.RcMain.Live.Reu (Sp OSyn stepZ spOf rdV CValP VTy PreE PreJ JOk InvP TypR SpV letOK_valR
+export PureVeir.Proof.RcMain.Live.Reu (Sp OSyn JCtx ctxK entJ crJ ownJ tokJ stepZ spOf rdV CValP VTy PreE PreJ JOk InvP TypR SpV letOK_valR
   cval_own initK_inv stepO_ty hYΓ_params sok_of_invP prim_read)
 
 variable {Cs Bs : List Name} {ar : Name → Nat} {Pg : IProg} {F : Name → List Bool} {Y : List FVarId}
-  {sp : Name → Option Sp} [NumM] [LiveB]
+  {sp : Name → Option Sp} [NumM] [LiveB] [CntBound]
 
 /-- What the derivation needs of the runtime context, the oracle and the counted program `Pg`
     (`Live.Reu.SpecR` over the heap with number objects). -/
@@ -47,7 +47,7 @@ structure SpecR (R : RtCtx) (Pg : IProg) (F : Name → List Bool) (call : Veir.C
   typ : TypR Pg F Cs Bs sp ar
 
 /-- A readable variable is owned or accessible, after an `access` when it is borrowed. -/
-theorem frag_read {R : RtCtx} {call : Veir.CallOracle} {Js : List JpC} {env : Compiler.Env} {ρ : IEnv}
+theorem frag_read {R : RtCtx} {call : Veir.CallOracle} {Js : List JpR} {env : Compiler.Env} {ρ : IEnv}
     {O V : List FVarId} {W : List (FVarId × Nat)} {B : Nat} {c : Code .impure} {x : FVarId}
     (h : rdB Y O V x = true)
     {q : String} {v : IVal} (hq : env.vars[x]? = some (q, .obj)) (hv : ρ.find? x = some v)
@@ -61,6 +61,7 @@ theorem frag_read {R : RtCtx} {call : Veir.CallOracle} {Js : List JpC} {env : Co
   · exact .access Js env ρ W O V B c x q v h hq hv hfc (hc (x :: V) (fun _ h => List.mem_cons_of_mem _ h)
       (fun z hz => (List.mem_cons.1 hz).symm) (.inr List.mem_cons_self))
 
+omit [CntBound] in
 /-- The check on tags of a `let` with its header store. -/
 theorem altRB_initK {v : LetValue .impure} {y : FVarId} {k : Code .impure} {d : LetDecl .impure}
     (h : altRB (.let d (initK v y k)) = true) : altRB k = true := by
@@ -72,12 +73,12 @@ theorem altRB_initK {v : LetValue .impure} {y : FVarId} {k : Code .impure} {d : 
 
 /-- **Checked code that evaluates is in the counted fragment**, with the budget of its evaluation,
     for every list `V₁` of readable variables in scope that contains `V`. -/
-theorem frag_of_own {R : RtCtx} {call : Veir.CallOracle} (hS : SpecR R Pg F call Cs Bs sp ar)
+theorem frag_of_own {R : RtCtx} [NoKinds R] {call : Veir.CallOracle} (hS : SpecR R Pg F call Cs Bs sp ar)
     {K : JCtx} {Γ : TEnv} {O V : List FVarId} {W : List (FVarId × Nat)} {Z : List (FVarId × FVarId × Nat)}
     {σ δ : Nat} {c : Code .impure} (hd : OSyn Pg F Cs Bs sp Y K Γ O V W Z σ δ c) : altRB c = true →
-    ∀ (n : Nat) (w : IVal) (Js : List JpC) (env : Compiler.Env) (ρ : IEnv) (B : Nat) (V₁ : List FVarId),
+    ∀ (n : Nat) (w : IVal) (Js : List JpR) (env : Compiler.Env) (ρ : IEnv) (B : Nat) (V₁ : List FVarId),
       (∀ z ∈ V, z ∈ V₁) → (∀ z ∈ V₁, Γ.find z ≠ none) → (∀ y ∈ Y, ∀ t, Γ.find y = some t → t = .obj) →
-      InvP Pg Cs ar (ctxK K) Js Γ env ρ ρ → Dom Γ ρ → evalCode Pg n ρ c = .ok w →
+      InvP Pg Cs ar K Js Γ env ρ ρ → Dom Γ ρ → evalCode Pg n ρ c = .ok w →
       costCode Pg n ρ c + σ ≤ B + δ → RCFragJ R Pg call Y Js env ρ O V₁ W Z B c := by
   induction hd with
   | ret K Γ V Z σ δ x hx =>
@@ -150,28 +151,27 @@ theorem frag_of_own {R : RtCtx} {call : Veir.CallOracle} (hS : SpecR R Pg F call
       simp only [costLet, hdv, hvs]
       show 1 ≤ 1 + _
       omega
-    obtain ⟨rfl, ci, os, sc, rfl, hcn⟩ := hS.typ.spv.reset f n₀ M hsp _ _ _ hl
+    obtain ⟨rfl, v₀, rfl, hv₀⟩ := hS.typ.spv.reset f n₀ M hsp _ _ _ hl
     have hr := argVals_fvars_inv (xs := [x]) (by simpa [argVals] using hvs)
     cases hr with
     | cons hrx _ =>
       obtain ⟨hcv, -, hfc⟩ := hinv.look hrx hx
       obtain ⟨q, hq⟩ := hinv.some hx
-      cases hcv with
-      | ctor _ _ hlt _ _ _ =>
-        have hzx : d.fvarId ∉ zs := fun h => by
-          obtain ⟨i, -, -, hzV⟩ := listRel_mem_right' hzs h
-          exact hyV hzV
-        refine .perm Js env ρ _ _ _ _ V₁ B _ hO (.reset Js env ρ W Z O' V₁ [] zs B (B - zs.length) n₀ M d k f x fd
-          q ci os .erased hdv hty hs (hS.resets f n₀ M hsp) hq hrx hn0 hcn hlt
-          (listRel_imp_mem hzs fun z _ i h => ⟨h.1, hV z h.2⟩) hsok (fun _ h => by cases h)
-          (fun h => hyO (hO.mem_iff.2 (List.mem_cons_of_mem _ h))) hzx hyY hyW (by omega) ⟨n, hl⟩ fun r => ?_)
-        exact ih _ w Js _ _ (B - zs.length) [] (fun _ h => by cases h) (fun _ h => by cases h)
-          (fun y hyy t ht => by
-            rw [TEnv.find_cons] at ht
-            split at ht
-            · cases ht; rfl
-            · exact hYΓ y hyy t ht)
-          (hinv.insert (t := .obj) hy .erased rfl rfl) (hdm.cons _ _ _) hk (by omega)
+      have hra : RArg n₀ M v₀ := RcMain.Live.Reu.CValP.rarg hcv hv₀
+      have hzx : d.fvarId ∉ zs := fun h => by
+        obtain ⟨i, -, -, hzV⟩ := listRel_mem_right' hzs h
+        exact hyV hzV
+      refine .perm Js env ρ _ _ _ _ V₁ B _ hO (.reset Js env ρ W Z O' V₁ [] zs B (B - zs.length) n₀ M d k f x fd
+        q v₀ .erased hdv hty hs (hS.resets f n₀ M hsp) hq hrx hra (fun _ _ _ => NoKinds.plain _)
+        (listRel_imp_mem hzs fun z _ i h => ⟨h.1, hV z h.2⟩) hsok (fun _ h => by cases h)
+        (fun h => hyO (hO.mem_iff.2 (List.mem_cons_of_mem _ h))) hzx hyY hyW (by omega) ⟨n, hl⟩ fun r => ?_)
+      exact ih _ w Js _ _ (B - zs.length) [] (fun _ h => by cases h) (fun _ h => by cases h)
+        (fun y hyy t ht => by
+          rw [TEnv.find_cons] at ht
+          split at ht
+          · cases ht; rfl
+          · exact hYΓ y hyy t ht)
+        (hinv.insert (t := .obj) hy .erased rfl rfl) (hdm.cons _ _ _) hk (by omega)
   | reuse K Γ O V O' ys W W' Z σ δ t n₀ d k f args x fd ps hdv hsp hs hps hlen ha hty hx hyn hy hyO hyV hyY hyW
       hW hO hδ _ ih =>
     intro hnb n w Js env ρ B V₁ hV hV1 hYΓ hinv hdm he hB
@@ -199,7 +199,7 @@ theorem frag_of_own {R : RtCtx} {call : Veir.CallOracle} (hS : SpecR R Pg F call
       refine .dropZ Js env ρ W Z O V₁ B _ ?_
       refine .permW Js env ρ _ _ O V₁ B _ hW (.perm Js env ρ _ _ _ _ V₁ B _ hO (.reuse Js env ρ W' ys O' V₁ B n₀ t
         d k f args x vw us fd ps (RCB.reuseCI t n₀) hdv hty ha hs hps hlen (hS.reuses f t n₀ hsp) hrx.1 hrx.2 hry
-        (fun z hz => hinv.some (hx z hz)) hyn rfl rfl rfl rfl hsok
+        (fun z hz => hinv.some (hx z hz)) hyn rfl rfl rfl rfl (NoKinds.plain _) hsok
         (fun h => hyO (hO.mem_iff.2 (List.mem_append_right _ h))) hyV1 hyY
         (fun h => hyW ((hW.map Prod.fst).mem_iff.2 (List.mem_cons_of_mem _ h))) (by omega) ⟨n, hl⟩ fun r => ?_))
       refine ih _ w Js _ _ (B - 1) V₁ hV (fun z hz => ?_)
@@ -272,7 +272,7 @@ theorem frag_of_own {R : RtCtx} {call : Veir.CallOracle} (hS : SpecR R Pg F call
               simp only [Bool.and_eq_true, List.contains_iff_mem, Bool.not_eq_true', List.all_eq_true,
                 bne_iff_ne] at hz
               obtain ⟨⟨hxO, hyY⟩, hzz⟩ := hz
-              refine .oprojZ Js env ρ W Z O V₁ B d k i x q ci objs [] v hdv hty hq hr hlt hw hvt.firstClass hxO
+              refine .oprojZ Js env ρ W Z O V₁ B d k i x q ci objs [] v hdv hty hq hr hlt (NoKinds.plain _) hw hvt.firstClass hxO
                 hyO hyV1 (by simpa using hyY) hyW hzz fun r => next r _ _ _ rfl rfl ?_ ?_ (by omega)
               · intro z hz
                 rcases List.mem_cons.1 hz with rfl | hz
@@ -289,7 +289,7 @@ theorem frag_of_own {R : RtCtx} {call : Veir.CallOracle} (hS : SpecR R Pg F call
               rcases h2 _ h with h | h
               · exact hyV1 h
               · rw [h, hx] at hy; cases hy
-            refine .oproj Js env ρ W O V₂ B d k i x q ci objs [] v hdv hty hq hr hlt hw hvt.firstClass hacc
+            refine .oproj Js env ρ W O V₂ B d k i x q ci objs [] v hdv hty hq hr hlt (NoKinds.plain _) hw hvt.firstClass hacc
               hyO hy2 (fun hyY => ?_) hyW fun r => next r _ _ _ rfl rfl ?_ ?_ (by omega)
             · rcases hc.2 with h | h
               · simp [hyY] at h
@@ -329,7 +329,7 @@ theorem frag_of_own {R : RtCtx} {call : Veir.CallOracle} (hS : SpecR R Pg F call
             simp only [initK, RC.initHdr, hne, Bool.false_and, Bool.false_eq_true, ite_false]
           rw [ei]
           exact .perm Js env ρ _ _ _ _ V₁ B _ hp (.ctor Js env ρ W xs O₁ V₁ B d k ci args vs hdv hty ha hr
-            (fun x h => hinv.some (hx x h)) hsz hlt h256 hpos hus hss
+            (fun x h => hinv.some (hx x h)) hsz hlt h256 hpos hus hss (NoKinds.plain _)
             (fun h => hyO (hp.mem_iff.2 (List.mem_append_right _ h))) hyV1 (by simpa using hyY) hyW (by omega)
             fun r => next r _ _ _ rfl rfl hV (fun z hz => .inr (hV1 z hz)) (by omega))
         · cases hl
@@ -351,7 +351,7 @@ theorem frag_of_own {R : RtCtx} {call : Veir.CallOracle} (hS : SpecR R Pg F call
           have ei : initK (.ctor ci args) d.fvarId k = k := by simp [initK, RC.initHdr, hsz, hus, hss]
           rw [ei]
           exact .ctor0 Js env ρ W O V₁ B d k ci args hdv hty (by rw [hsz0, hsz]) (by simp [hsz, hus, hss])
-            (by omega) hyO hyV1 (by simpa using hyY) hyW (by omega)
+            (by omega) (NoKinds.plain _) hyO hyV1 (by simpa using hyY) hyW (by omega)
             fun r => next r _ _ _ rfl rfl hV (fun z hz => .inr (hV1 z hz)) (by omega)
         · cases hl
     | erased =>
@@ -573,7 +573,7 @@ theorem frag_of_own {R : RtCtx} {call : Veir.CallOracle} (hS : SpecR R Pg F call
             | ctor ci os hlt _ _ _ =>
               simp only [Option.bind_some, tagOf, Option.some.injEq] at ht
               subst ht
-              exact .casesT Js env ρ W O V₂ B cs q ci os [] code hq hr hlt htags hc hacc hk
+              exact .casesT Js env ρ W O V₂ B cs q ci os [] code hq hr hlt (NoKinds.plain _) htags hc hacc hk
             | num m =>
               simp only [Option.bind_some, tagOf, Option.some.injEq] at ht
               subst ht
@@ -611,7 +611,7 @@ theorem frag_of_own {R : RtCtx} {call : Veir.CallOracle} (hS : SpecR R Pg F call
             exact .scasesT Js env ρ W O V₁ B cs q wd m code hq hr htags hc hk
         · cases he
       · cases he
-  | jp K Γ O V own W Z σ δ d k ps hps hpo hnd hpn hj hond hoΓ hYp _ _ ihb ihk =>
+  | jp K Γ O V own W Wj Z σ δ cr d k ps hps hpo hnd hpn hj hond hoΓ hWΓ hYp _ _ ihb ihk =>
     intro hnb n w Js env ρ B V₁ hV hV1 hYΓ hinv hdm he hB
     replace ihb := ihb (altRB_jp hnb).1
     replace ihk := ihk (altRB_jp hnb).2
@@ -623,20 +623,23 @@ theorem frag_of_own {R : RtCtx} {call : Veir.CallOracle} (hS : SpecR R Pg F call
       have hpl : ps.length = d.params.size := by
         have := mapM_rtyOf_length _ _ hps; simpa using this
       refine .dropZ Js env ρ W Z O V₁ B _ ?_
-      refine .jp Js env ρ W O V₁ B d k ps own (fun vs => costB Pg (bindParams ρ (jpParams d) vs) d.value)
-        (PreJ Pg Cs ar ρ (jpParams d) d.value) hps hpo hnd (fun z hz hzp => ?_) hYp (fun l => ?_) ?_
+      refine .jp Js env ρ W O V₁ B d k ps own Wj (fun vs => costB Pg (bindParams ρ (jpParams d) vs) d.value + cr)
+        (PreJ Pg Cs ar ρ (jpParams d) d.value) hps hpo hnd (fun z hz hzp => ?_) (fun w hw hwp => ?_) hYp
+        (fun l => ?_) ?_
       · have := hpn z hzp; rw [hoΓ z hz] at this; cases this
+      · have := hpn _ hwp; rw [hWΓ w hw] at this; cases this
       · exact ihk n w _ _ _ B V₁ hV hV1 hYΓ
-          (hinv.jp (fl := []) hj hpo (by rw [hpl]; simp [jpParams]) (fun _ h => by cases h) hond
-            (fun z hz => hinv.some (hoΓ z hz)) fun vs hvs => ⟨hvs, Nat.le_refl _⟩) (hdm.jp _ _) he hB
+          (hinv.jp (fl := List.replicate cr true) hj hpo (by rw [hpl]; simp [jpParams])
+            (fun _ h => List.eq_of_mem_replicate h) hond
+            (fun z hz => hinv.some (hoΓ z hz)) (fun w hw => hinv.some (hWΓ w hw)) fun vs hvs => ⟨hvs, by rw [List.length_replicate]; exact Nat.le_refl _⟩) (hdm.jp _ _) he hB
       · intro names vs hn hpre
         obtain ⟨hcv, hlen, m, u, hm⟩ := hpre
         have hl' : vs.length = d.params.toList.length := by rw [← hlen]; simp [jpParams]
         exact ihb m u Js _ _ _ [] (fun _ h => h) (fun _ h => by cases h) (hYΓ_params hYp hYΓ)
           (PureVeir.Proof.RcMain.Live.Reu.InvP.params d.params.toList names ps vs hinv (by simpa using hn) (by simpa using hpl) hl' hnd
             hpn hpo hcv) (hdm.params hlen) hm
-          (Nat.le_of_eq (costCode_eq_costB Pg (ρ := bindParams ρ (jpParams d) vs) (by rw [hm]; simp)))
-  | jmp K Γ O V Z σ δ j args xs ha hx hO hδ =>
+          (Nat.le_of_eq (congrArg (· + cr) (costCode_eq_costB Pg (ρ := bindParams ρ (jpParams d) vs) (by rw [hm]; simp))))
+  | jmp K Γ O V W Z σ δ j args xs ha hx hO hδ hW =>
     intro _ n w Js env ρ B V₁ hV hV1 hYΓ hinv hdm he hB
     cases n with
     | zero => simp [evalCode] at he
@@ -657,10 +660,11 @@ theorem frag_of_own {R : RtCtx} {call : Veir.CallOracle} (hS : SpecR R Pg F call
           have hxl : xs.length = vs.length := listRel_length hr
           have hsz' := args_size_eq ha
           rw [hok.jpFV] at hO
-          refine .dropZ Js env ρ [] Z O V₁ B _ ?_
-          exact .perm Js env ρ _ _ _ _ V₁ B _ hO (.jmp Js env ρ V₁ B s j args xs vs ts hs hts hto (by omega) ha
+          rw [hok.jpW] at hW
+          refine .dropZ Js env ρ W Z O V₁ B _ ?_
+          exact .permW Js env ρ _ _ O V₁ B _ hW <| .perm Js env ρ _ _ _ _ V₁ B _ hO (.jmp Js env ρ V₁ B s j args xs vs ts hs hts hto (by omega) ha
             (fun x h => hinv.some (hx x h)) hr hok.find (by rw [hok.hxs]; exact hl') hpre (by omega)
-            hok.henv hok.own hok.sub)
+            hok.henv hok.own hok.ownW hok.sub)
         · cases he
       · cases he
 

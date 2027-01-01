@@ -52,7 +52,7 @@ theorem isClo_iff {C : Compiled} {s : String} : isClo C s = true ↔ s ∈ C.clo
 theorem dir_linkB (h : rcCheckBB e root ds projB = true) {C : Compiled} (hC : emitRCB0 e root ds projB = .ok C)
     {P : IProg} {ap : MFunc} (hap : applyFnRC P = .ok ap) :
     (∀ q ∈ tableGD d C e root ds projB, inlineDec q.2 ∈ (dirMod d ap inlineDec C).module.funcs) ∧
-      incFnLit ∈ (dirMod d ap inlineDec C).module.funcs ∧ decFnNLit ∈ (dirMod d ap inlineDec C).module.funcs := by
+      incFnLit ∈ (dirMod d ap inlineDec C).module.funcs ∧ decFnI ∈ (dirMod d ap inlineDec C).module.funcs := by
   rw [applyFnRC_eq] at hap
   cases hap
   obtain ⟨⟨-, hl, hinc, hdec⟩, hcl⟩ := emit_linkBC h hC

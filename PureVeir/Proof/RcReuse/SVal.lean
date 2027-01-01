@@ -76,7 +76,7 @@ theorem RCVals.of_rel {R : RtCtx} [NoKinds R] (hnat : R.nat = NatRep.none) {m : 
     exact ⟨RCVal.of_rel hnat v q hs.1 hq, RCVals.of_rel hnat vs _ hs.2 h⟩
 end
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [LiveB] [BorB]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [LiveB] [BorB] [CntBound]
 
 /-- The variables that the code can read have values in the fragment with the bound. -/
 theorem CntPre.rcval {R : RtCtx} [NoKinds R] (hnat : R.nat = NatRep.none) {M : MemoryState} {U : List CEnt}
@@ -103,6 +103,7 @@ theorem CntPre.rcval {R : RtCtx} [NoKinds R] (hnat : R.nat = NatRep.none) {M : M
   obtain ⟨a, hza⟩ := hvs.1.addr hacc hq hf hfc
   exact RCVal.of_rel hnat v a (hS z v hf hfc) (hvs.1.robj hacc hza hf hfc)
 
+omit [CntBound] in
 /-- A fact that every start state gives. -/
 theorem CTripleJ.static {F : Prop} {g : GenM Unit} {P : List MBlock → Nat → Regs → MemoryState → Prop}
     {Q : RuntimeValue → MemoryState → Prop} (h0 : CTripleJ ctx T call Φ g (fun _ _ _ _ => False) Q)

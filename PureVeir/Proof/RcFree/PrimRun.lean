@@ -99,16 +99,34 @@ abbrev Entry := Array RuntimeValue → MemoryState → Interp (MemoryState × Ar
 /-- A binary entry point with a number result, for operands with `P`. -/
 def CFn2 (N : NatRep) (f : Entry) (P : Nat → Nat → Prop) (op : Nat → Nat → Nat) : Prop :=
   ∀ (m : MemoryState) (p q : Pointer) (a b : Nat), HeapInv m → NatObj N m p.address.toNat a →
-    NatObj N m q.address.toNat b → NumArg True m p → NumArg True m q → NumSep m p q → P a b →
+    NatObj N m q.address.toNat b → NumArg False m p → NumArg False m q → NumSep m p q → P a b →
     OkOrFail (f #[.addr (.val p), .addr (.val q)] m) fun r =>
       CntMem (fun x => x = p ∨ x = q) m r ∧
         ∃ x : Pointer, r.2 = #[.addr (.val x)] ∧ NatObj N r.1 x.address.toNat (op a b)
 
-/-- As `CFn2`, for an entry point of one number. -/
-def CFn1 (N : NatRep) (f : Entry) (op : Nat → Nat) : Prop :=
-  ∀ (m : MemoryState) (p : Pointer) (a : Nat), HeapInv m → NatObj N m p.address.toNat a → NumArg True m p →
-    OkOrFail (f #[.addr (.val p)] m) fun r =>
-      CntMem (fun x => x = p) m r ∧ ∃ x : Pointer, r.2 = #[.addr (.val x)] ∧ NatObj N r.1 x.address.toNat (op a)
+/-- **The contract of an entry point of `ar` numbers with a number result**, for every arity `ar`. Every argument is
+    borrowed: a box, or a number object with a reference that the caller keeps (`NumArg`); any two arguments are the
+    same object or have different heap objects (`NumSep`). The result is owned (`CntMem`): a box, an argument with one
+    reference more, or a new number object with count 1. -/
+def CFnN (N : NatRep) (f : Entry) (ar : Nat) (op : List Nat → Nat) : Prop :=
+  ∀ (m : MemoryState) (xs : List (Pointer × Nat)), HeapInv m → xs.length = ar →
+    (∀ x ∈ xs, NatObj N m x.1.address.toNat x.2) → (∀ x ∈ xs, NumArg False m x.1) →
+    (∀ x ∈ xs, ∀ y ∈ xs, NumSep m x.1 y.1) →
+    OkOrFail (f (linkArgs xs).toArray m) fun r => CntMem (fun p => p ∈ xs.map (·.1)) m r ∧
+      ∃ x : Pointer, r.2 = #[.addr (.val x)] ∧ NatObj N r.1 x.address.toNat (op (xs.map (·.2)))
+
+/-- `CFnN` at arity two. -/
+theorem cfnN_two {N : NatRep} {f : Entry} {op : List Nat → Nat} (h : CFn2 N f (fun _ _ => True) fun a b => op [a, b]) :
+    CFnN N f 2 op := by
+  intro m xs hm hl hx hn hs
+  match xs, hl with
+  | [(p, a), (q, b)], _ =>
+    exact (h m p q a b hm (hx (p, a) (by simp)) (hx (q, b) (by simp)) (hn (p, a) (by simp)) (hn (q, b) (by simp))
+      (hs (p, a) (by simp) (q, b) (by simp)) trivial).mono fun r ⟨h1, h2⟩ => ⟨h1.mono fun x hx => by simpa using hx, h2⟩
+
+/-- An entry point that fails meets the contract at every arity. -/
+theorem cfnN_fail {N : NatRep} {f : Entry} {ar : Nat} {op : List Nat → Nat} (h : ∀ a m, ∃ e, f a m = .fail e) :
+    CFnN N f ar op := fun _ _ _ _ _ _ _ => .inl (h _ _)
 
 /-- A comparison. -/
 def CCmp2 (N : NatRep) (f : Entry) (rel : Nat → Nat → Bool) : Prop :=
@@ -139,12 +157,10 @@ structure RtCnt (N : NatRep) (E : CallOracle) : Prop where
     OkOrFail (E (sym "lean_nat_overflow_mul") #[.int 64 (.val x), .int 64 (.val y)] m) fun r =>
       CntMem (fun _ => False) m r ∧
         ∃ p : Pointer, r.2 = #[.addr (.val p)] ∧ NatObj N r.1 p.address.toNat (x.toNat * y.toNat)
-  pow : CFn2 N (E (sym "lean_nat_pow")) (fun _ _ => True) (· ^ ·)
-  shiftl : CFn2 N (E (sym "lean_nat_shiftl")) (fun _ _ => True) (· <<< ·)
   shiftr : CFn2 N (E (sym "lean_nat_big_shiftr")) BigArg (· >>> ·)
   bit : ∀ o : BitOp, CFn2 N (E (sym o.big)) BigArg o.sem
-  gcd : CFn2 N (E (sym "lean_nat_gcd")) (fun _ _ => True) Nat.gcd
-  log2 : CFn1 N (E (sym "lean_nat_log2")) Nat.log2
+  /-- The linked primitives, of any arity. -/
+  calls : ∀ e ∈ natCalls, CFnN N (E (sym e.sym)) e.ar e.f
 
 /-- Whether the digits of every number of a runtime with counts are the start of a heap object: so for the
     runtime of VeIR functions (`Proof/RcNumRt`), not for the wrapper `cntRt`, whose long division leaves them
@@ -156,14 +172,24 @@ class StartM where
 
 /-- **The mode of `compileProgRCN`**: `pg_dec` frees numbers, their counts are exact, and the runtime leaves
     no work object. -/
-def cntMode [StartM] : NumM := ⟨false, .counted, True, StartM.start, StartM.al, fun h => nomatch h⟩
+def cntMode [StartM] : NumM :=
+  ⟨false, .counted, True, StartM.start, StartM.al, (fun h => nomatch h), false, (fun h => nomatch h)⟩
+
+/-- **The mode of a program with arrays**: `cntMode`, with array objects in the heap and the `pg_dec` that frees them. -/
+def cntModeA [StartM] : NumM :=
+  ⟨false, .counted, True, StartM.start, StartM.al, (fun h => nomatch h), true, (fun _ => rfl)⟩
+
+instance noArr_cntMode [StartM] : @NoArr cntMode := @NoArr.mk cntMode rfl
 
 /-- The names of `RtCnt`. -/
 def cntNames : List String :=
   ["lean_nat_big_add", "lean_nat_big_sub", "lean_nat_big_mul", "lean_nat_big_div", "lean_nat_big_mod",
    "lean_nat_big_eq", "lean_nat_big_lt", "lean_nat_big_le", "lean_big_usize_to_nat",
-   "lean_nat_overflow_mul", "lean_nat_pow", "lean_nat_shiftl", "lean_nat_big_shiftr",
-   "lean_nat_big_land", "lean_nat_big_lor", "lean_nat_big_xor", "lean_nat_gcd", "lean_nat_log2"]
+   "lean_nat_overflow_mul", "lean_nat_big_shiftr",
+   "lean_nat_big_land", "lean_nat_big_lor", "lean_nat_big_xor"] ++ natCalls.map (·.sym)
+
+theorem natCalls_cntNames {e : NatCall} (he : e ∈ natCalls) : e.sym ∈ cntNames :=
+  List.mem_append_right _ (List.mem_map_of_mem he)
 
 /-- An oracle that fails or answers as `E` at each entry point keeps the contract. -/
 theorem RtCnt.of_failOr {N : NatRep} {E E' : CallOracle} (h : RtCnt N E)
@@ -184,13 +210,10 @@ theorem RtCnt.of_failOr {N : NatRep} {E E' : CallOracle} (h : RtCnt N E)
     fun m p q a b h1 h2 h3 h4 h5 h6 h7 => k _ (by simp [cntNames]) _ _ _ (h.le m p q a b h1 h2 h3 h4 h5 h6 h7),
     fun m x h1 h2 => k _ (by simp [cntNames]) _ _ _ (h.word m x h1 h2),
     fun m x y h1 => k _ (by simp [cntNames]) _ _ _ (h.ovf m x y h1),
-    fun m p q a b h1 h2 h3 h4 h5 h6 h7 => k _ (by simp [cntNames]) _ _ _ (h.pow m p q a b h1 h2 h3 h4 h5 h6 h7),
-    fun m p q a b h1 h2 h3 h4 h5 h6 h7 => k _ (by simp [cntNames]) _ _ _ (h.shiftl m p q a b h1 h2 h3 h4 h5 h6 h7),
     fun m p q a b h1 h2 h3 h4 h5 h6 h7 => k _ (by simp [cntNames]) _ _ _ (h.shiftr m p q a b h1 h2 h3 h4 h5 h6 h7),
     fun o m p q a b h1 h2 h3 h4 h5 h6 h7 =>
       k _ (by cases o <;> simp [cntNames, BitOp.big]) _ _ _ (h.bit o m p q a b h1 h2 h3 h4 h5 h6 h7),
-    fun m p q a b h1 h2 h3 h4 h5 h6 h7 => k _ (by simp [cntNames]) _ _ _ (h.gcd m p q a b h1 h2 h3 h4 h5 h6 h7),
-    fun m p a h1 h2 h3 => k _ (by simp [cntNames]) _ _ _ (h.log2 m p a h1 h2 h3)⟩
+    fun e he m xs h1 h2 h3 h4 h5 => k _ (natCalls_cntNames he) _ _ _ (h.calls e he m xs h1 h2 h3 h4 h5)⟩
 
 theorem Quiet.refl (m : MemoryState) : Quiet m m :=
   ⟨Grow.refl m, fun _ j o hj hs => by have := (Array.getElem?_eq_some_iff.mp hj).1; omega⟩
@@ -208,7 +231,7 @@ def BuiltinRun (R : RtCtx) (T : MTy → TypeAttr) (f : Name) (ps : List RTy) (rt
     Prop :=
   ∀ (call : CallOracle), RtCnt R.nat call → ∀ (k : Nat) (m : MemoryState)
     (vs : List IVal) (args : List RuntimeValue) (w : IVal), HeapInv m → RvListT R m ps vs args →
-    (∀ p : Pointer, .addr (.val p) ∈ args → NumArg (rt = .obj) m p) →
+    (∀ p : Pointer, .addr (.val p) ∈ args → NumArg False m p) →
     (∀ p q : Pointer, .addr (.val p) ∈ args → .addr (.val q) ∈ args → NumSep m p q) →
     primRes f vs = some w → OkOrFail (runFuncCFG T call k fn args.toArray m)
       (BuiltinPost R rt w args.toArray m)
@@ -284,14 +307,14 @@ theorem big2B {rt : RTy} {w : IVal} {call : CallOracle} {fn : MFunc} {rty : MTy}
 theorem big2N {call : CallOracle} {fn : MFunc} {g : String} {rest : List MBlock}
     (hb : fn.blocks = natEntry :: natBig .ptr g :: rest) (k : Nat) {m : MemoryState} (hinv : HeapInv m)
     {p q : Pointer} {a b : Nat} (hp : NatObj R.nat m p.address.toNat a)
-    (hq : NatObj R.nat m q.address.toNat b) (hap : NumArg (RTy.obj = .obj) m p) (haq : NumArg (RTy.obj = .obj) m q)
+    (hq : NatObj R.nat m q.address.toNat b) (hap : NumArg False m p) (haq : NumArg False m q)
     (hsep : NumSep m p q) (hbig : 2 ^ 63 ≤ a ∨ 2 ^ 63 ≤ b)
     (hev : ¬ (p.address.toNat % 2 = 1 ∧ q.address.toNat % 2 = 1))
     {op : Nat → Nat → Nat} (hm : CFn2 R.nat (call (sym g)) BigArg op) :
     OkOrFail (runFuncCFG T call k fn #[.addr (.val p), .addr (.val q)] m)
       (BuiltinPost R .obj (.num (op a b)) #[.addr (.val p), .addr (.val q)] m) :=
   big2B T hb k m p q hev (fun _ h => h) (natRes (hm _ p q a b (heapInv_depth hinv _)
-    (hp.mono (extends_depth m _)) (hq.mono (extends_depth m _)) (hap.imp fun _ => rfl).enter (haq.imp fun _ => rfl).enter hsep.enter hbig))
+    (hp.mono (extends_depth m _)) (hq.mono (extends_depth m _)) hap.enter haq.enter hsep.enter hbig))
 
 theorem cmpB {g : Name} (name : String) {pred : Nat} {pr : LLVM.IntPred}
     (hpr : LLVM.IntPred.fromNat pred = some pr) (gs : String)
@@ -385,7 +408,7 @@ theorem mulB (name : String) : BuiltinRun R T ``Nat.mul [.obj, .obj] .obj (mulFn
   by_cases hk : k < 3
   · exact .inl (run_mul_low T call k hk _ m hp hq)
   obtain ⟨k, rfl⟩ : ∃ j, k = j + 3 := ⟨k - 3, by omega⟩
-  by_cases hs : a ||| b < 2 ^ 31
+  by_cases hs : a * b < 2 ^ 63
   case neg =>
     show OkOrFail (runFuncCFG T call (k + 3) _ #[.addr (.val p), .addr (.val q)] m) _
     rw [run_mul_ovf T call k _ m hp hq ha hb hs]
@@ -394,13 +417,10 @@ theorem mulB (name : String) : BuiltinRun R T ``Nat.mul [.obj, .obj] .obj (mulFn
     have h1 := hc.ovf (enterF m) (BitVec.ofNat 64 a) (BitVec.ofNat 64 b) (heapInv_depth hinv _)
     rw [hx a ha, hx b hb] at h1
     exact callB (fun _ h => h.elim) (natRes h1)
-  cases k with
-  | zero => exact .inl (run_mul_three T call _ m hp hq ha hb hs)
-  | succ k =>
-    obtain ⟨e, he, hok⟩ := run_mul T call k name m hp hq ha hb hs
-    show OkOrFail (runFuncCFG T call (k + 4) _ #[.addr (.val p), .addr (.val q)] m) _
-    rw [he]
-    exact imm_of hinv hok
+  obtain ⟨e, he, hok⟩ := run_mul T call k name m hp hq ha hb hs
+  show OkOrFail (runFuncCFG T call (k + 3) _ #[.addr (.val p), .addr (.val q)] m) _
+  rw [he]
+  exact imm_of hinv hok
 
 theorem divmodB (name : String) (g : Name) (isDiv : Bool)
     (hg : impurePrims false g = (Mono.monoNatPrims false g).map ofMono)
@@ -458,47 +478,67 @@ theorem bitB (o : BitOp) (name : String) :
   obtain ⟨p', he, hp'⟩ := run_bit T call k name _ o.hop m hp hq ha hb (o.sem_lt ha hb)
   exact .inr ⟨_, he, boxB hinv hp'⟩
 
-/-- A builtin that is one call of a runtime entry point. -/
-theorem callFnB (name gs : String) (g : Name) (op : Nat → Nat → Nat)
-    (hg : impurePrims false g = (Mono.monoNatPrims false g).map ofMono)
-    (hf : natPrims false g = some (nat2 fun a b => .nat (op a b)))
-    (hmodel : ∀ {N : NatRep} {E : CallOracle}, RtCnt N E → CFn2 N (E (sym gs)) (fun _ _ => True) op) :
-    BuiltinRun R T g [.obj, .obj] .obj (callFn name gs) := by
-  intro call hc k m vs args w hinv hrl hna hns hres
-  obtain ⟨a, b, rfl, hw⟩ := primRes_natPrims hg hf hres
-  have hw' := ofMono_nat hw
-  subst hw'
-  obtain ⟨p, q, rfl, hp0, hq0⟩ := rvList_num2 hrl
-  cases k with
-  | zero => exact .inl (runFuncCFG_zero T call _ _ m)
-  | succ k =>
-    show OkOrFail (runFuncCFG T call (k + 1) _ #[.addr (.val p), .addr (.val q)] m) _
-    rw [run_call]
-    exact callB (fun x hx => by rcases hx with rfl | rfl <;> simp)
-      (natRes (hmodel hc _ p q a b (heapInv_depth hinv _) (hp0.mono (extends_depth m _))
-        (hq0.mono (extends_depth m _)) ((hna p (by simp)).imp fun _ => rfl).enter
-        ((hna q (by simp)).imp fun _ => rfl).enter (hns p q (by simp) (by simp)).enter trivial))
+theorem mem_linkArgs {xs : List (Pointer × Nat)} {p : Pointer} :
+    RuntimeValue.addr (.val p) ∈ linkArgs xs ↔ p ∈ xs.map (·.1) := by
+  simp only [linkArgs, List.mem_map, RuntimeValue.addr.injEq, LLVM.Ptr.val.injEq]
 
-/-- As `callFnB`, for `Nat.log2`. -/
-theorem log2B (name : String) : BuiltinRun R T ``Nat.log2 [.obj] .obj (call1Fn name "lean_nat_log2") := by
-  intro call hc k m vs args w hinv hrl hna _ hres
-  obtain ⟨a, rfl, rfl⟩ := primRes_log2 hres
-  obtain ⟨p, rfl, hp0⟩ := rvList_num1 hrl
+/-- A linked primitive of `natCalls`, of any arity: one call of its symbol, on borrowed arguments. -/
+theorem linkedB {e : NatCall} (he : e ∈ natCalls) :
+    BuiltinRun R T e.name (linkedPs e) .obj (linkedFn e) := by
+  intro call hc k m vs args w hinv hrl hna hns hres
+  obtain ⟨ns, hl0, rfl, rfl⟩ := primRes_call he hres
+  obtain ⟨xs, rfl, rfl, hx⟩ := rvList_link hrl
   cases k with
   | zero => exact .inl (runFuncCFG_zero T call _ _ m)
   | succ k =>
-    show OkOrFail (runFuncCFG T call (k + 1) _ #[.addr (.val p)] m) _
-    rw [run_call1]
-    exact callB (fun x hx => by rw [hx]; simp) (natRes (hc.log2 _ p a (heapInv_depth hinv _)
-      (hp0.mono (extends_depth m _)) ((hna p (by simp)).imp fun _ => rfl).enter))
+    have hl : xs.length = e.ar := by simpa using hl0
+    have hm : ∀ x ∈ xs, RuntimeValue.addr (.val x.1) ∈ linkArgs xs := fun x h =>
+      mem_linkArgs.mpr (List.mem_map_of_mem h)
+    rw [run_linked T call k e m xs hl]
+    exact callB (fun p hp => by simpa using mem_linkArgs.mpr hp)
+      (natRes (hc.calls e he _ xs (heapInv_depth hinv _) hl
+        (fun x h => (hx x h).mono (extends_depth m _)) (fun x h => (hna _ (hm x h)).enter)
+        fun x h y h' => (hns _ _ (hm x h) (hm y h')).enter))
+
+theorem shlB (name : String) : BuiltinRun R T ``Nat.shiftLeft [.obj, .obj] .obj (shlFn name) := by
+  intro call hc k m vs args w hinv hrl hna hns hres
+  obtain ⟨x, y, rfl, hw'⟩ := primRes_shiftLeft hres
+  obtain ⟨p, q, rfl, hp0, hq0⟩ := rvList_num2 hrl
+  rcases run_shl T call k name m p q with ⟨-, h⟩ | h | ⟨a, b, p', hp, hq, -, -, hp', h⟩
+  · exact .inl h
+  · show OkOrFail (runFuncCFG T call k _ #[.addr (.val p), .addr (.val q)] m) _
+    rw [h, run_call_name T call 0 name (mangle (nameStr ``Nat.shiftLeft))]
+    exact linkedB T (e := natCalls[1]) (List.getElem_mem _) call hc 1 m _ _ w hinv hrl hna hns hres
+  · obtain rfl := natObj_box_eq hp0 hp
+    obtain rfl := natObj_box_eq hq0 hq
+    rw [hw']
+    exact .inr ⟨_, h, boxB hinv hp'⟩
+
+/-- The emitted function of a linked primitive. -/
+theorem linkCodeB : ∀ e ∈ natCalls, BuiltinRun R T e.name (linkedPs e) .obj (linkCode e) :=
+  linkCode_cases (P := fun e fn => BuiltinRun R T e.name (linkedPs e) .obj fn) (fun _ he => linkedB T he) (shlB T _)
+
+/-- An operation on words: no call, and no change of the memory. -/
+theorem wordB {f : Name} {fn : MFunc} {ps : List RTy} {rt : RTy} (h : PureVeir.Proof.Word.WordCert f fn ps rt) :
+    BuiltinRun R T f ps rt fn := by
+  intro call _ k m vs args w hinv hrl _ _ hres
+  refine ((PureVeir.Proof.Word.word_run h hrl hres T call m).1 k).mono fun ⟨m', rs⟩ ⟨h1, rv, h2, h3⟩ => ?_
+  simp only at h1 h2
+  subst h1 h2
+  exact immB hinv (h3.rv R).1 (h3.rv R).2
 
 /-- **The emitted function of each builtin of `natPrimsC` meets `BuiltinRun`** at its signature. -/
 theorem builtinRun_lit {f : Name} (hf : f ∈ natPrimsC) {ps : List RTy} {rt : RTy}
     (hs : builtinSig f = some (ps, rt)) :
     ∃ fn, primLit f = some fn ∧ BuiltinRun R T f ps rt fn := by
   -- one goal per entry of the list, whatever its length
-  revert f
-  simp only [natPrimsC, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  refine natPrimsC_cases (P := fun f => builtinSig f = some (ps, rt) →
+    ∃ fn, primLit f = some fn ∧ BuiltinRun R T f ps rt fn) ?_ (fun e he hs => by
+      rw [builtinSig_call e he] at hs; cases hs
+      exact ⟨_, primLit_call e he, linkCodeB T e he⟩) (fun h hs => by
+      obtain ⟨rfl, rfl⟩ := h.unique hs
+      exact ⟨_, h.lit, wordB T h⟩) hf hs
+  simp only [natPrimsI, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
   and_intros <;>
     (intro hs; simp only [builtinSig, Option.some.injEq, Prod.mk.injEq] at hs; obtain ⟨rfl, rfl⟩ := hs)
   · exact ⟨_, rfl, cmpB T _ (pr := .eq) rfl _ (fun a b => decide (a = b))
@@ -542,13 +582,8 @@ theorem builtinRun_lit {f : Name} (hf : f ∈ natPrimsC) {ps : List RTy} {rt : R
   · exact ⟨_, rfl, mulB T _⟩
   · exact ⟨_, rfl, divmodB T _ ``Nat.div true impurePrims_div rfl⟩
   · exact ⟨_, rfl, divmodB T _ ``Nat.mod false impurePrims_mod rfl⟩
-  · exact ⟨_, rfl, callFnB T _ _ ``Nat.pow (· ^ ·) impurePrims_pow rfl fun h => h.pow⟩
-  · exact ⟨_, rfl, callFnB T _ _ ``Nat.shiftLeft (· <<< ·) impurePrims_shiftLeft rfl fun h => h.shiftl⟩
   · exact ⟨_, rfl, shrB T _⟩
   · exact ⟨_, rfl, bitB T .land _⟩
   · exact ⟨_, rfl, bitB T .lor _⟩
   · exact ⟨_, rfl, bitB T .xor _⟩
-  · exact ⟨_, rfl, callFnB T _ _ ``Nat.gcd Nat.gcd impurePrims_gcd rfl fun h => h.gcd⟩
-  · exact ⟨_, rfl, log2B T _⟩
-
 end PureVeir.Proof.RcMain.Free

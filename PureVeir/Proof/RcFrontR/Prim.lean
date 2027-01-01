@@ -50,7 +50,7 @@ theorem CHeapX.newNum (h : CHeapX K X U m G T) (hcl : CClosed G T) {e : CEnt} (h
 
 /-- **The number result of a runtime call**, beside the tokens. -/
 theorem CHeapX.rtResult (hch : CHeapX K X U m G T) (hcl : CClosed G T)
-    (hv : CountViewD (U.map CEnt.a) D m₀ m) (hinv : HeapInv m₀) (hbd : total G T + 1 < 2 ^ 32)
+    (hv : CountViewD (U.map CEnt.a) D m₀ m) (hinv : HeapInv m₀)
     {A : Pointer → Prop} {r : MemoryState × Array RuntimeValue} (hr : CntMem A m r) {p : Pointer} {n : Nat}
     (hrp : r.2 = #[.addr (.val p)]) (hn : NatObj cntRep r.1 p.address.toNat n)
     (hA : ∀ x, A x → (x.address.toNat % 2 = 1 ∨ x.address.toNat ∈ T ++ G.flatMap CEnt.ws) ∧
@@ -132,7 +132,7 @@ theorem CHeapX.rtResult (hch : CHeapX K X U m G T) (hcl : CClosed G T)
     have := hch.udisj.size f hf; omega
 end
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [NumM] [LiveB]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [NumM] [LiveB] [CntBound]
 
 /-- The counted heap with the result `rv` of a builtin: an object result is one more reference. -/
 def ResHeap (K U : List CEnt) (m : MemoryState) (G : List CEnt) (Tk : List Nat) (B : Nat) (rt : RTy)
@@ -147,7 +147,7 @@ def PrimSpecC (R : RtCtx) (Pg : IProg) (call : CallOracle) (f : Name) (ps : List
     Prop :=
   ∀ (K U G : List CEnt) (Tk D : List Nat) (m m₀ : MemoryState) (vs : List IVal) (args : List RuntimeValue)
     (w : IVal), CountViewD (U.map CEnt.a) D m₀ m → HeapInv m₀ → CHeap K U m G Tk → CClosed G Tk →
-    (rt = .obj → total G Tk + 1 < 2 ^ 32) → RvListT R m₀ ps vs args →
+    (rt = .obj → total G Tk + 1 < CntBound.W) → RvListT R m₀ ps vs args →
     (∀ p : Pointer, .addr (.val p) ∈ args →
       p.address.toNat % 2 = 1 ∨ p.address.toNat ∈ Tk ++ G.flatMap CEnt.ws) →
     (∃ n, callDecl Pg n f vs = .ok w) →
@@ -155,6 +155,7 @@ def PrimSpecC (R : RtCtx) (Pg : IProg) (call : CallOracle) (f : Name) (ps : List
       fun r => ∃ U' D' m₀' G' rv, r.2 = #[rv] ∧ CountViewD (U'.map CEnt.a) D' m₀' r.1 ∧ HeapInv m₀' ∧
         Extends m₀ m₀' ∧ Rv R m₀' rt w rv ∧ (∀ g ∈ G, g ∈ G') ∧ ResHeap K U' r.1 G' Tk (total G Tk) rt rv
 
+omit [CntBound] in
 /-- A held address is a box or a reference. -/
 theorem Held.ref_or {G : List CEnt} {T : List Nat} {a : Nat} (h : Held G T a) :
     a % 2 = 1 ∨ a ∈ T ++ G.flatMap CEnt.ws := by
@@ -175,12 +176,12 @@ def PrimMid (R : RtCtx) (M : MemoryState) (env : Compiler.Env) (ρ : IEnv)
       ListRel (VarAddr env regs₀) O L ∧ ListRel (VarAddr env regs₀) V Bw ∧
       CountViewD (U.map CEnt.a) D m₀' m ∧ HeapInv m₀' ∧ VS R M O V W env ρ regs₀ K G m₀' ∧
       ResHeap K U m G (L ++ Tx) B₀ rt rv ∧
-      B₀ + B < 2 ^ 32 ∧ (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (L ++ Tx) ++ G.flatMap CEnt.ws) ∧
+      B₀ + B < CntBound.W ∧ (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (L ++ Tx) ++ G.flatMap CEnt.ws) ∧
       regs r = some rv ∧ Rv R m₀' rt w rv
 
 /-- **The code of a builtin call under the counted heap**: the invariant is kept, and the result
     register holds the result of the call. -/
-theorem genLet_prim_spec {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U : List CEnt}
+theorem genLet_prim_spec {R : RtCtx} [KindsK R] {Pg : IProg} {M : MemoryState} {U : List CEnt}
     {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B : Nat} {f : Name}
     {args : Array (Arg .impure)} {xs : List FVarId} {vs : List IVal} {ps : List RTy} {rt : RTy}
     {w : IVal} (hprog : ctx.prog = Pg) (hargs : args.toList = xs.map Arg.fvar)
@@ -252,7 +253,7 @@ theorem genLet_prim_spec {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} 
 
 /-- **A builtin call with an object result under the counted heap**: `let y := g xs`; the arguments
     are read, not consumed; the result is a number, owned by `y`. -/
-theorem sim_primO_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U : List CEnt}
+theorem sim_primO_cntJ {R : RtCtx} [KindsK R] {Pg : IProg} {M : MemoryState} {U : List CEnt}
     {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B : Nat}
     {d : LetDecl .impure} {k : Code .impure} {f : Name} {args : Array (Arg .impure)}
     {xs : List FVarId} {vs : List IVal} {ps : List RTy} {w : IVal}
@@ -299,7 +300,7 @@ theorem sim_primO_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U
         listRel_imp_mem hV fun z hz q h => h.let (hyV' z hz) hnb hag, m₀', D, G, K, hv, hinv,
         hvs.let hv (fun e he => ⟨_, hch.obj e he⟩) hnb (Extends.refl _) hag hr hrel hyY hyW (fun _ h => h),
         hch, hcl, ?_, ?_⟩
-      · change total G (p :: (L ++ Tx)) + (B - 1) < 2 ^ 32
+      · change total G (p :: (L ++ Tx)) + (B - 1) < CntBound.W
         rw [htot]; omega
       · intro q hq
         rcases hBw q hq with h1 | h1
@@ -309,7 +310,7 @@ theorem sim_primO_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U
           · exact .inr (List.mem_append_right _ h2)
 
 /-- **A builtin call with a scalar result under the counted heap**: `y` is not a reference. -/
-theorem sim_primS_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U : List CEnt}
+theorem sim_primS_cntJ {R : RtCtx} [KindsK R] {Pg : IProg} {M : MemoryState} {U : List CEnt}
     {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B wd : Nat}
     {d : LetDecl .impure} {k : Code .impure} {f : Name} {args : Array (Arg .impure)}
     {xs : List FVarId} {vs : List IVal} {ps : List RTy} {w : IVal}
@@ -360,7 +361,7 @@ theorem sim_primS_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U
 /-- **`cases` on an object under the counted heap, for a value with a known tag**: as
     `sim_cases_cntJ`, for any first-class value `v` whose representation has the tag `t`. -/
 theorem sim_casesG_cntJ {sg8 : IntegerType.Signedness} (hT8 : (T (.i 8)).val = .integerType ⟨8, sg8⟩)
-    {R : RtCtx} [NoKinds R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)}
+    {R : RtCtx} [KindsK R] {M : MemoryState} {U : List CEnt} {env : Compiler.Env} {ρ : IEnv} {O V : List FVarId} {W : List (FVarId × Nat)}
     {Tx : List Nat} {B : Nat} {cs : Cases .impure} {q : String} {v : IVal} {t : Nat}
     {code₀ : Code .impure}
     (hq : env.vars[cs.discr]? = some (q, .obj)) (hx : ρ.find? cs.discr = some v)
@@ -426,15 +427,15 @@ theorem sim_casesG_cntJ {sg8 : IntegerType.Signedness} (hT8 : (T (.i 8)).val = .
     derived with the join point added to the frame (its block behaves as `b`), the body `b` for
     every argument list with the precondition, with the owned free variables `own` and the
     parameters owned, the budget `Bj vs`. -/
-theorem sim_jp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {env : Compiler.Env} {ρ : IEnv}
-    {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B Bk : Nat} {Js : List JpC} {d : FunDecl .impure}
-    {k : Code .impure} {ps : List RTy} {own : List FVarId} {Bj : List IVal → Nat}
+theorem sim_jp_cntJ {R : RtCtx} [KindsK R] {Pg : IProg} {M : MemoryState} {env : Compiler.Env} {ρ : IEnv}
+    {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B Bk : Nat} {Js : List JpR} {d : FunDecl .impure}
+    {k : Code .impure} {ps : List RTy} {own : List FVarId} {Wj : List (FVarId × Nat)} {Bj : List IVal → Nat}
     {Pre : List IVal → Prop}
     (hps : d.params.toList.mapM (fun p => rtyOf p.type) = .ok ps) (hpo : ∀ t ∈ ps, t = .obj)
-    (hnd : (jpParams d).Nodup) (hown : ∀ z ∈ own, z ∉ jpParams d)
+    (hnd : (jpParams d).Nodup) (hown : ∀ z ∈ own, z ∉ jpParams d) (hownW : ∀ w ∈ Wj, w.1 ∉ jpParams d)
     (hjY : ∀ y ∈ BorB.Y, y ∉ jpParams d)
     (ihk : ∀ l : String, CTripleJ ctx T call
-      (JpsOK R Pg M Tx T call ((⟨d.fvarId, l, env, ρ, jpParams d, d.value, own, Bj, Pre⟩ : JpC) :: Js))
+      (JpsOK R Pg M Tx T call ((⟨⟨d.fvarId, l, env, ρ, jpParams d, d.value, own, Bj, Pre⟩, Wj⟩ : JpR) :: Js))
       (genCode { env with jps := env.jps.insert d.fvarId (l, ps) } k)
       (CntPreE R M { env with jps := env.jps.insert d.fvarId (l, ps) }
         ((d.fvarId, .jp ρ (jpParams d) d.value) :: ρ) O V W Tx (B + Bk))
@@ -444,7 +445,7 @@ theorem sim_jp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {env 
       CTripleJ ctx T call (JpsOK R Pg M Tx T call Js)
         (genCode { env with vars := foldVars (d.params.toList.zip (names.zip ps)) env.vars } d.value)
         (CntPreE R M { env with vars := foldVars (d.params.toList.zip (names.zip ps)) env.vars }
-          (bindParams ρ (jpParams d) vs) (jpParams d ++ own) [] [] Tx (Bj vs + Bk'))
+          (bindParams ρ (jpParams d) vs) (jpParams d ++ own) [] Wj Tx (Bj vs + Bk'))
         (fun rv m => ∃ w, (∃ kf, evalCode Pg kf (bindParams ρ (jpParams d) vs) d.value = .ok w) ∧
           CntPostE R BorB.K0 BorB.G0 BorB.T0 M Tx Bk' w rv m)) :
     CTripleJ ctx T call (JpsOK R Pg M Tx T call Js) (genCode env (.jp d k))
@@ -536,15 +537,17 @@ theorem sim_jp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {env 
           · rw [hreg i hi]; simp [List.getElem?_map, List.getElem?_eq_getElem h2]
         have hag0 : AgreeBelow fs2.next regs' regs'' := hagB
         -- the owned free variables: the same registers
-        have hown' : ListRel (VarAddr envB regs'') own L := by
-          refine listRel_imp_mem hL fun z hz p hp => ?_
+        have hkeep : ∀ z ∉ jpParams d, ∀ p, VarAddr env regs' z p → VarAddr envB regs'' z p := by
+          intro z hz p hp
           obtain ⟨q, hq, hr, hlt⟩ := hp
           have hzn : z ∉ (d.params.toList.zip (pnames.zip ps)).map (·.1.fvarId) := by
-            rw [hfst]; exact hown z hz
+            rw [hfst]; exact hz
           refine ⟨q, ?_, ?_, hlt⟩
           · change (foldVars _ env.vars)[z]? = _
             rw [foldVars_get_not _ _ _ hzn]; exact hq
           · rw [hag0 q ((hnb z q .obj hq).mono (by omega))]; exact hr
+        have hown' : ListRel (VarAddr envB regs'') own L :=
+          listRel_imp_mem hL fun z hz p hp => hkeep z (hown z hz) p hp
         refine hsemB' bs hresB regs'' m' ⟨hΦ, U', ?_, La ++ L, [], ?_, .nil, ?_⟩ f'
         · show NamesBelow envB (fs2.next + len)
           exact hnbB
@@ -552,7 +555,7 @@ theorem sim_jp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {env 
         · apply CMem.imp hmem
           intro K G m₀ hv
           obtain ⟨hvs0, hrv, hext, hglM, hK⟩ := hv
-          refine ⟨?_, hext, hglM, [], .nil, by simpa using hK⟩
+          refine ⟨?_, hext, hglM, hK.imp fun w hw a ha => hkeep w.1 (hownW w hw) a ha⟩
           have hnY : ∀ y ∈ BorB.Y, y ∉ (d.params.toList.zip (pnames.zip ps)).map (·.1.fvarId) := by
             intro y hy; rw [hfst]; exact hjY y hy
           have hvs1 : VarState R own m₀ { vars := env.vars } ρ regs'' :=

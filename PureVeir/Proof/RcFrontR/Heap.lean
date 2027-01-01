@@ -290,16 +290,17 @@ theorem decCall_spec {sg8 sg : IntegerType.Signedness} (hT8 : (Ty (.i 8)).val = 
   rintro r ⟨hr, G', hs, hch, hf⟩
   exact ⟨hr, G', hs, h.ofFrame hf (fun e he => hs.subset he) hch, hf⟩
 
-/-- **One emitted `pg_inc`**, beside the tokens. -/
+/-- **One emitted `pg_inc`**, beside the tokens; it fails when `p` has `2^32 - 1` references already. -/
 theorem incCall_spec {sg : IntegerType.Signedness} (hT : (Ty (.i 32)).val = .integerType ⟨32, sg⟩)
+    (hmx : MaxFails call)
     (fi : Nat) (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG Ty call (fi + 4) incFnLit args m)
     {p : Nat} (h : CHeapX K X U m G Tk)
-    (hcl : CClosed G Tk) (hp : p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws) (hb : total G Tk + 1 < 2 ^ 32)
-    (hlt : p < 2 ^ 64) :
-    ∃ m', call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m =
-        .ok (m', #[.addr (.val ⟨UInt64.ofNat p⟩)]) ∧ CHeapX K X U m' G (p :: Tk) ∧ DFrame G m m' := by
-  obtain ⟨m', hr, hch, hf⟩ := Free.incCall_spec hT fi hinc h.toCHeapX hcl hp hb hlt
-  exact ⟨m', hr, h.ofFrame hf (fun _ he => he) hch, hf⟩
+    (hcl : CClosed G Tk) (hp : p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws) (hlt : p < 2 ^ 64) :
+    OkOrFail (call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m)
+      (fun r => r.2 = #[.addr (.val ⟨UInt64.ofNat p⟩)] ∧ CHeapX K X U r.1 G (p :: Tk) ∧ DFrame G m r.1) := by
+  refine (Free.incCall_chk hT hmx fi hinc h.toCHeapX hcl hp hlt).mono ?_
+  rintro r ⟨hr, hch, hf⟩
+  exact ⟨hr, h.ofFrame hf (fun _ he => he) hch, hf⟩
 
 /-! ## The memory of a world -/
 

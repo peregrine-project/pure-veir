@@ -95,14 +95,15 @@ theorem CHeap.incr {U G : List CEnt} {m m' : MemoryState} {Tk : List Nat} {g : C
     · exact hval p (List.mem_append_right _ hp)
 
 /-- **One emitted `pg_inc`** on a reference `p` (a box, or a counted object that is referenced):
-    the call returns `p` and adds a reference to `p`. -/
+    the call returns `p` and adds a reference to `p`; or it fails, on a number object with the largest count. -/
 theorem incCall_spec {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    (hmx : MaxFails call)
     (fi : Nat) (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
     {U G : List CEnt} {m : MemoryState} {Tk : List Nat} {p : Nat} (h : CHeap U m G Tk)
     (hcl : CClosed U m G Tk) (hp : p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws)
     (hb : total G Tk + 1 < 2 ^ 32) (hlt : p < 2 ^ 64) :
-    ∃ m', call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m =
-        .ok (m', #[.addr (.val ⟨UInt64.ofNat p⟩)]) ∧ CHeap U m' G (p :: Tk) ∧ NFrame U G m m' := by
+    OkOrFail (call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m)
+      (fun r => r.2 = #[.addr (.val ⟨UInt64.ofNat p⟩)] ∧ CHeap U r.1 G (p :: Tk) ∧ NFrame U G m r.1) := by
   have hP : (⟨UInt64.ofNat p⟩ : Pointer).address.toNat = p := UInt64.toNat_ofNat_of_lt (show p < 2 ^ 64 from hlt)
   have hfr0 : ∀ m' : MemoryState, DFrame G m ((({ m with depth := m.depth + 1 } : MemoryState)).popFrame m.depth) :=
     fun _ => (DFrame.depth G m _).trans (DFrame.popFrame [] _ _) (by simp)
@@ -112,12 +113,12 @@ theorem incCall_spec {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .inte
     · exact hcl p hp
   rcases hodd with hodd | hmem | hnum
   rotate_left 2
-  · obtain ⟨m', hrun, hf⟩ := (hnum.mono (G' := []) (by simp)).incRun (call := call) hT fi h.udisj
-      (by simp) h.ulim
-    have h1 := (h.cons_num hnum).nframe hf (by simp) (by simp)
-    exact ⟨m', by rw [hinc]; exact hrun, h1, hf.mono (by simp)⟩
-  · refine ⟨callMem m, by rw [hinc]; exact incFnLit_box ⟨UInt64.ofNat p⟩ m (fi + 2) (by rw [hP]; exact hodd),
-      ?_, h.toN (hfr0 m) h.sub⟩
+  · rw [hinc]
+    refine ((hnum.mono (G' := []) (by simp)).incRun (call := call) hT hmx fi h.udisj
+      (by simp) h.ulim).mono fun r hr => ?_
+    exact ⟨hr.1, (h.cons_num hnum).nframe hr.2 (by simp) (by simp), hr.2.mono (by simp)⟩
+  · refine .inr ⟨_, by rw [hinc]; exact incFnLit_box ⟨UInt64.ofNat p⟩ m (fi + 2) (by rw [hP]; exact hodd),
+      rfl, ?_, h.toN (hfr0 m) h.sub⟩
     exact (h.frame ((DFrame.depth [] m _).trans (DFrame.popFrame [] _ _) (by simp)) (by simp)
       (by simp)).cons_odd hodd
   · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hmem
@@ -138,7 +139,7 @@ theorem incCall_spec {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .inte
     obtain ⟨m', hrun, hsc, hso⟩ := incFnLit_count (call := call) hT ⟨UInt64.ofNat g.a⟩ m fi
       (by rw [hP]; exact hc.even) (by rw [hP]; exact hc.ne0) (by rw [hP]; exact hcnt) (by omega)
     rw [hP] at hsc hso
-    refine ⟨m'.popFrame m.depth, by rw [hinc]; exact hrun, ?_, ?_⟩
+    refine .inr ⟨_, by rw [hinc]; exact hrun, rfl, ?_, ?_⟩
     · have h1 : CHeap U ({ m with depth := m.depth + 1 } : MemoryState) G Tk :=
         h.frame (DFrame.depth [] m _) (by simp) (by simp)
       exact (h1.incr hg hso hk (BytesVal.of_scalarAt hsc)).frame (DFrame.popFrame [] _ _) (by simp)
@@ -173,21 +174,22 @@ theorem CMem.setBw {U : List CEnt} {P : MemoryState → Prop} {Tk Bw : List Nat}
   · exact .inr (List.mem_append_left _ hp)
   · exact h7 p hp
 
-/-- **One `pg_inc` under the memory invariant** on a referenced address. -/
+/-- **One `pg_inc` under the memory invariant** on a referenced address: the reference is added, or the run fails. -/
 theorem CMem.inc {sg : IntegerType.Signedness} (hT : (T (.i 32)).val = .integerType ⟨32, sg⟩)
+    (hmx : MaxFails call)
     (fi : Nat) (hinc : ∀ args m, call (sym "pg_inc") args m = runFuncCFG T call (fi + 4) incFnLit args m)
     {U : List CEnt} {P : MemoryState → Prop} {Tk Bw : List Nat} {B : Nat} {m : MemoryState} {p : Nat}
     (h : CMem U P Tk Bw (B + 1) m) (hp : p ∈ Tk ∨ p ∈ Bw) (hlt : p < 2 ^ 64) :
-    ∃ m', call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m =
-      .ok (m', #[.addr (.val ⟨UInt64.ofNat p⟩)]) ∧ CMem U P (p :: Tk) Bw B m' := by
+    OkOrFail (call (sym "pg_inc") #[.addr (.val ⟨UInt64.ofNat p⟩)] m)
+      (fun r => r.2 = #[.addr (.val ⟨UInt64.ofNat p⟩)] ∧ CMem U P (p :: Tk) Bw B r.1) := by
   obtain ⟨m₀, D, G, hv, hinv, hP, hch, hcl, hb, hBw⟩ := h
   have hpr : p % 2 = 1 ∨ p ∈ Tk ++ G.flatMap CEnt.ws := by
     rcases hp with hp | hp
     · exact .inr (List.mem_append_left _ hp)
     · exact hBw p hp
-  obtain ⟨m', hrun, hch', hfr⟩ := incCall_spec hT fi hinc hch hcl hpr (by omega) hlt
+  refine (incCall_spec hT hmx fi hinc hch hcl hpr (by omega) hlt).mono fun r ⟨hr, hch', hfr⟩ => ?_
   obtain ⟨D', hv'⟩ := hv.ofNFrame hfr hch.sub
-  refine ⟨m', hrun, m₀, D', G, hv', hinv, hP, hch', hch'.closed, ?_, fun q hq => ?_⟩
+  refine ⟨hr, m₀, D', G, hv', hinv, hP, hch', hch'.closed, ?_, fun q hq => ?_⟩
   · simp only [total, List.length_cons] at hb ⊢; omega
   · rcases hBw q hq with h1 | h1
     · exact .inl h1

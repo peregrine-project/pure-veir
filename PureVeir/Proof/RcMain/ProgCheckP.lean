@@ -146,49 +146,16 @@ theorem primErase_progC (ds : List (Decl .impure)) : RCPass.PrimErase (progC ds)
   simp only [progC] at h
   split at h
   · rename_i hf
-    have key : ∀ {f' : Nat → Nat → Val}, impurePrims false f = (Mono.monoNatPrims false f).map ofMono →
-        natPrims false f = some (nat2 f') → g (RCPass.eraseVals vs) = some (RCPass.eraseVal w) := by
-      intro f' h0 h1
-      have h' := h
-      simp only [h0, Mono.monoNatPrims, h1, Option.map_some, ofMono, nat2, Option.some.injEq,
-        Prod.mk.injEq] at h'
-      obtain ⟨har, hg⟩ := h'
-      have hw' := hw
-      rw [← hg] at hw'
-      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hw'
-      obtain ⟨ms, hms, hw'⟩ := hw'
-      match ms, hw' with
-      | [.nat a, .nat b], _ =>
-        obtain rfl := mapM_toMono_nat2 hms
-        have hr : primRes f [.num a, .num b] = some w := by
-          simp only [primRes, h, ← har, List.length_cons, List.length_nil, Nat.zero_add, ite_true]
-          exact hw
-        obtain ⟨c, rfl⟩ := primRes_num hf hr
-        exact hw
-    have key1 : ∀ {f' : Nat → Val}, impurePrims false f = (Mono.monoNatPrims false f).map ofMono →
-        natPrims false f = some (nat1 f') → g (RCPass.eraseVals vs) = some (RCPass.eraseVal w) := by
-      intro f' h0 h1
-      have h' := h
-      simp only [h0, Mono.monoNatPrims, h1, Option.map_some, ofMono, nat1, Option.some.injEq,
-        Prod.mk.injEq] at h'
-      obtain ⟨har, hg⟩ := h'
-      have hw' := hw
-      rw [← hg] at hw'
-      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hw'
-      obtain ⟨ms, hms, hw'⟩ := hw'
-      match ms, hw' with
-      | [.nat a], _ =>
-        obtain rfl := mapM_toMono_nat1 hms
-        have hr : primRes f [.num a] = some w := by
-          simp only [primRes, h, ← har, List.length_cons, List.length_nil, Nat.zero_add, ite_true]
-          exact hw
-        obtain ⟨c, rfl⟩ := primRes_num hf hr
-        exact hw
-    clear hw
-    simp only [natPrimsC, List.mem_cons, List.not_mem_nil, or_false] at hf
-    -- one goal per entry of the list, whatever its length
-    repeat' first | (rcases hf with rfl | hf) | subst hf
-    all_goals first | exact key rfl rfl | exact key1 rfl rfl
+    have hr := primRes_of_prim hf h hw
+    obtain ⟨ns, rfl⟩ := primRes_shape hf hr
+    obtain ⟨c, rfl⟩ := primRes_num hf hr
+    have he : RCPass.eraseVals (ns.map .num) = ns.map .num := by
+      clear hr hw
+      induction ns with
+      | nil => rfl
+      | cons n ns ih => simp only [List.map_cons, RCPass.eraseVals, RCPass.eraseVal, ih]
+    rw [he]
+    exact hw
   · cases h
 
 theorem noRC_progC {ds : List (Decl .impure)} {Cs Bs : List Name} (h : rcFragB ds Cs Bs = true) :

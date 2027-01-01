@@ -56,7 +56,7 @@ theorem shapedR_of_parsed (hX : cntOf e root ds K = X) (h : cntGate root X = tru
     rw [tyFor_fueled fuel]
     exact shapedB_sound h1
   simp only [rcOutR, Bool.and_eq_true] at hO
-  refine ⟨hp _ hi (by decide +kernel), hp _ hd (by decide +kernel), fun q hq => ?_⟩
+  refine ⟨hp _ hi (by decide +kernel), hp _ hd decFnI_ne, fun q hq => ?_⟩
   obtain ⟨q', hq', rfl⟩ := List.mem_map.1 hq
   have hb := List.all_eq_true.1 hO.2 q' hq'
   obtain ⟨q'', hq'', rfl⟩ := List.mem_map.1 hq'
@@ -77,7 +77,6 @@ theorem knotR_level (hT : TOK T) (hM : RcHandlers M) (hX : cntOf e root ds K = X
     (h : cntGate root X = true) {C : Compiled} (hC : emitR e root ds K = .ok C)
     (hO : rcOutR root X = true) (hP : rcParsedR M T root X C = true) {n₀ k : Nat}
     (hrun : callDecl (progR X.dr X.ss) n₀ root [] = .ok (.num k))
-    (hcost : costF (progR X.dr X.ss) root [] < 2 ^ 32)
     {m : MemoryState} (hinv : HeapInv m) (hgl : GlobalsOK m) (hnla : NLA m) (fi fuel n : Nat) :
     OkOrFail (@knotRCN (ovfOf M) T fi (fueled (fuel + 4) (tableIR root X)) n (sym (mangle (nameStr root))) #[] m)
       fun r => interpretSym M (sym (mangle (nameStr root))) #[] m = .ok r ∧ RunFreed k m r := by
@@ -93,13 +92,8 @@ theorem knotR_level (hT : TOK T) (hM : RcHandlers M) (hX : cntOf e root ds K = X
   obtain ⟨_, hT64⟩ := hT.int 64
   have hf := (letI : OvfRt := ovfOf M
     rcMainR_num_freed_emit hT8 hT32 hT16 hT64 hTp fi fuel G.frag hcomp hO.1.1 hbig G.root_decl
-      G.root_ar hrun hcost hinv hgl hnla n)
+      G.root_ar hrun hinv hgl hnla n)
   rw [inlFns_fueled] at hf
-  have hno : NoBig (fueled (fuel + 4) (tableIR root X)) := by
-    intro q hq
-    obtain ⟨q', hq', rfl⟩ := List.mem_map.1 hq
-    obtain ⟨q'', hq'', rfl⟩ := List.mem_map.1 hq'
-    simpa using List.all_eq_true.1 hbig q'' hq''
   rcases hf with hf | ⟨r, hr, hq⟩
   · exact .inl hf
   · refine .inr ⟨r, hr, ?_, hq⟩
@@ -112,6 +106,6 @@ theorem knotR_level (hT : TOK T) (hM : RcHandlers M) (hX : cntOf e root ds K = X
       rw [he] at n1 n2 n3 n4
       simp [sgRt, n1, n2, n3, n4]
     obtain ⟨rt, hrt⟩ := (letI : OvfRt := ovfOf M; knotRCN_nullary hty hs hr)
-    exact (knotRCN_le_interp hT hM hty hsh hno fi n hrt (a := #[]) trivial hr).1
+    exact (knotRCN_le_interp hT hM hty hsh fi n hrt (a := #[]) trivial hnla hr).1
 
 end PureVeir.Proof.RcRlink

@@ -276,7 +276,13 @@ theorem primLitU_mem {g : Name} {fn : MFunc} (h : primLitU g = some fn) : g ∈ 
 
 theorem primLit_mem {g : Name} {fn : MFunc} (h : primLit g = some fn) : g ∈ specPrims := by
   unfold primLit at h
-  split at h <;> first | (cases h; done) | exact primLitU_mem h | simp [specPrims]
+  split at h
+  all_goals try (simp [specPrims]; done)
+  split at h
+  · rename_i he
+    obtain ⟨hm, rfl⟩ := natCall?_spec he
+    exact natCalls_specPrims hm
+  · exact primLitU_mem h
 
 theorem mem_primFns {ps : List Name} {fn : MFunc} (h : fn ∈ primFns ps) :
     ∃ g ∈ ps, primLit g = some fn := by

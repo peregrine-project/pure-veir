@@ -34,7 +34,7 @@ variable {T : MTy → TypeAttr} {al fr : AllocFn} {rt : CallOracle} {fi fi' : Na
 
 /-! ## More depth and more fuel -/
 
-theorem rcGR_le {E E' : CallOracle} (hfi : fi ≤ fi') (hE : OFLe E E') (c : CallOracle) :
+theorem rcGR_le [DecC] {E E' : CallOracle} (hfi : fi ≤ fi') (hE : OFLe E E') (c : CallOracle) :
     OFLe (rcGR al fr T fi E c) (rcGR al fr T fi' E' c) := by
   intro s a m
   unfold rcGR
@@ -49,7 +49,7 @@ theorem rcGR_le {E E' : CallOracle} (hfi : fi ≤ fi') (hE : OFLe E E') (c : Cal
   · exact hE s a m
 
 /-- **More depth and more fuel**: the outcome stays, or the shorter run ran out. -/
-theorem knotR_mono {t : List (ByteArray × MFunc)} (hfi : fi ≤ fi') {f f' : Nat} (hf : f ≤ f') :
+theorem knotR_mono [DecC] {t : List (ByteArray × MFunc)} (hfi : fi ≤ fi') {f f' : Nat} (hf : f ≤ f') :
     ∀ {n n' : Nat}, n ≤ n' → OFLe (knotR al fr rt (fun _ g => g) T fi (fueled f t) n)
       (knotR al fr rt (fun _ g => g) T fi' (fueled f' t) n')
   | 0, n', _ => by
@@ -118,11 +118,19 @@ theorem callsIn_decN : CallsIn (fun s => ∃ n ∈ rtBig, s = sym n) Free.decFnN
 theorem callsIn_incN : CallsIn (fun s => ∃ n ∈ rtBig, s = sym n) incFnLit.blocks :=
   callsIn_of_check (by decide +kernel)
 
-theorem rcGR_big (E c : CallOracle) : rcGR al fr T fi E c (sym "pg_free_big") = E (sym "pg_free_big") := by
+/-- **What the inline path needs of the `pg_dec` of a knot**: the blocks of the fast path, and calls of the runtime
+    functions only. -/
+class DecCF [DecC] : Prop where
+  head : DecHead DecC.code
+  calls : CallsIn (fun s => ∃ n ∈ rtBig, s = sym n) DecC.code.blocks
+
+instance (priority := low) decCNumF : @DecCF decCNum := @DecCF.mk decCNum decHead_N callsIn_decN
+
+theorem rcGR_big [DecC] (E c : CallOracle) : rcGR al fr T fi E c (sym "pg_free_big") = E (sym "pg_free_big") := by
   funext a m
   exact rcGR_ext c (sym_ne (by decide)) (sym_ne (by decide)) (sym_ne (by decide)) (sym_ne (by decide)) a m
 
-theorem chainR_rt {E E' : CallOracle} (hb : E (sym "pg_free_big") = E' (sym "pg_free_big")) :
+theorem chainR_rt [DecC] [DecCF] {E E' : CallOracle} (hb : E (sym "pg_free_big") = E' (sym "pg_free_big")) :
     ∀ k s, (∃ n ∈ rtBig, s = sym n) → chainF (rcGR al fr T fi E) k s = chainF (rcGR al fr T fi E') k s
   | 0, _, _ => rfl
   | k + 1, s, hs => by
@@ -132,12 +140,12 @@ theorem chainR_rt {E E' : CallOracle} (hb : E (sym "pg_free_big") = E' (sym "pg_
     simp only [rtBig, List.mem_cons, List.not_mem_nil, or_false] at hn
     rcases hn with rfl | rfl | rfl | rfl | rfl
     · funext a m; rw [rcGR_inc, rcGR_inc]; exact runFuncCFG_congr ih callsIn_incN _ _ _
-    · funext a m; rw [rcGR_dec, rcGR_dec]; exact runFuncCFG_congr ih callsIn_decN _ _ _
+    · funext a m; rw [rcGR_dec, rcGR_dec]; exact runFuncCFG_congr ih DecCF.calls _ _ _
     · funext a m; rw [rcGR_free, rcGR_free]
     · funext a m; rw [rcGR_alloc, rcGR_alloc]
     · rw [rcGR_big, rcGR_big, hb]
 
-theorem limR_rt {E E' : CallOracle} (hb : E (sym "pg_free_big") = E' (sym "pg_free_big")) {s : ByteArray}
+theorem limR_rt [DecC] [DecCF] {E E' : CallOracle} (hb : E (sym "pg_free_big") = E' (sym "pg_free_big")) {s : ByteArray}
     (hs : ∃ n ∈ rtBig, s = sym n) (a : Array RuntimeValue) (m : MemoryState) :
     limF (rcGR al fr T fi E) s a m = limF (rcGR al fr T fi E') s a m := by
   have hc := fun n => congrFun (congrFun (chainR_rt (al := al) (fr := fr) (T := T) (fi := fi) hb n s hs) a) m
@@ -175,12 +183,14 @@ theorem tabR_big {ent : ByteArray → AllocFn → AllocFn} {fns : List (ByteArra
   simp only [tabR, h]
 
 /-- The knot over the functions `g` of the table refines the knot over the table when each function of `g` refines its
-    function on the memories with `NLA`. -/
-theorem knotAR_inl (hr : OracleNLA rt) (fns : List (ByteArray × Nat × MFunc)) (hno : NoBig fns) (g : MFunc → MFunc)
+    function on the memories with `NLA`; for any allocator `al`, `fr` whose knot keeps `NLA`. -/
+theorem knotR_inl [DecC] [DecCF] (fns : List (ByteArray × Nat × MFunc))
+    (hN : ∀ n, OracleNLA (knotR al fr rt (fun _ g => g) T fi fns n)) (hno : NoBig fns) (g : MFunc → MFunc)
     (hg : ∀ q ∈ fns, ∀ (n F : Nat) (a : Array RuntimeValue) {m : MemoryState}, NLA m →
-      RefR Eq (runFuncCFG T (knotAR rt T fi fns n) F (g q.2.2) a m)
-        (runFuncCFG T (knotAR rt T fi fns n) F q.2.2 a m)) :
-    ∀ n, OracleRef (knotAR rt T fi (fns.map fun q => (q.1, q.2.1, g q.2.2)) n) (knotAR rt T fi fns n)
+      RefR Eq (runFuncCFG T (knotR al fr rt (fun _ g => g) T fi fns n) F (g q.2.2) a m)
+        (runFuncCFG T (knotR al fr rt (fun _ g => g) T fi fns n) F q.2.2 a m)) :
+    ∀ n, OracleRef (knotR al fr rt (fun _ g => g) T fi (fns.map fun q => (q.1, q.2.1, g q.2.2)) n)
+      (knotR al fr rt (fun _ g => g) T fi fns n)
   | 0 => fun s a m _ => RefR.refl _
   | n + 1 => by
     intro s a m hm
@@ -190,16 +200,17 @@ theorem knotAR_inl (hr : OracleNLA rt) (fns : List (ByteArray × Nat × MFunc)) 
       exact hno q' hq'
     by_cases hs : ∃ n ∈ rtBig, s = sym n
     · show RefR Eq (limF (rcGR _ _ T fi _) s a m) (limF (rcGR _ _ T fi _) s a m)
-      rw [limR_rt (E' := tabR T rt (fun _ g => g) fns (knotAR rt T fi fns n)) (by rw [tabR_big hno', tabR_big hno]) hs]
+      rw [limR_rt (E' := tabR T rt (fun _ g => g) fns (knotR al fr rt (fun _ g => g) T fi fns n))
+        (by rw [tabR_big hno', tabR_big hno]) hs]
       exact RefR.refl _
     · have hs1 : s ≠ sym "pg_inc" := fun h => hs ⟨_, by simp [rtBig], h⟩
       have hs2 : s ≠ sym "pg_dec" := fun h => hs ⟨_, by simp [rtBig], h⟩
       have hs3 : s ≠ sym "pg_free" := fun h => hs ⟨_, by simp [rtBig], h⟩
       have hs4 : s ≠ sym "pg_alloc" := fun h => hs ⟨_, by simp [rtBig], h⟩
-      rw [knotAR_ext _ _ hs1 hs2 hs3 hs4, knotAR_ext _ _ hs1 hs2 hs3 hs4]
+      rw [knotR_fix, knotR_fix, rcGR_ext _ hs2 hs1 hs3 hs4, rcGR_ext _ hs2 hs1 hs3 hs4]
       show RefR Eq (tabR T rt (fun _ g => g) (fns.map fun q => (q.1, q.2.1, g q.2.2))
-          (knotAR rt T fi (fns.map fun q => (q.1, q.2.1, g q.2.2)) n) s a m)
-        (tabR T rt (fun _ g => g) fns (knotAR rt T fi fns n) s a m)
+          (knotR al fr rt (fun _ g => g) T fi (fns.map fun q => (q.1, q.2.1, g q.2.2)) n) s a m)
+        (tabR T rt (fun _ g => g) fns (knotR al fr rt (fun _ g => g) T fi fns n) s a m)
       have hf : (fns.map fun q => (q.1, q.2.1, g q.2.2)).find? (fun q => q.1 == s) =
           (fns.find? (fun q => q.1 == s)).map fun q => (q.1, q.2.1, g q.2.2) := by
         rw [List.find?_map]; rfl
@@ -208,8 +219,30 @@ theorem knotAR_inl (hr : OracleNLA rt) (fns : List (ByteArray × Nat × MFunc)) 
       | none => exact RefR.refl _
       | some q =>
         simp only [Option.map_some]
-        exact RefR.trans_eq (runFuncCFG_refR (knotAR_inl hr fns hno g hg n) (knotAR_nla hr fns n) q.2.1 _ a hm)
+        exact RefR.trans_eq (runFuncCFG_refR (knotR_inl fns hN hno g hg n) (hN n) q.2.1 _ a hm)
           (hg q (List.mem_of_find?_eq_some hq) n q.2.1 a hm)
+
+/-- `knotR_inl` for the arena. -/
+theorem knotAR_inl (hr : OracleNLA rt) (fns : List (ByteArray × Nat × MFunc)) (hno : NoBig fns) (g : MFunc → MFunc)
+    (hg : ∀ q ∈ fns, ∀ (n F : Nat) (a : Array RuntimeValue) {m : MemoryState}, NLA m →
+      RefR Eq (runFuncCFG T (knotAR rt T fi fns n) F (g q.2.2) a m)
+        (runFuncCFG T (knotAR rt T fi fns n) F q.2.2 a m)) :
+    ∀ n, OracleRef (knotAR rt T fi (fns.map fun q => (q.1, q.2.1, g q.2.2)) n) (knotAR rt T fi fns n) :=
+  knotR_inl fns (knotAR_nla hr fns) hno g hg
+
+/-- **With the inline path of `pg_dec`**, for any allocator whose knot keeps `NLA`. -/
+theorem knotR_okOrFailD [DecC] [DecCF] {fns : List (ByteArray × Nat × MFunc)}
+    (hN : ∀ n, OracleNLA (knotR al fr rt (fun _ g => g) T fi fns n))
+    (hD : ∀ q ∈ fns, inlOK q.2.2 = true) (hno : NoBig fns)
+    {n : Nat} {s : ByteArray} {a : Array RuntimeValue} {m : MemoryState} (hm : NLA m)
+    {Q : MemoryState × Array RuntimeValue → Prop}
+    (h : OkOrFail (knotR al fr rt (fun _ g => g) T fi fns n s a m) Q) :
+    OkOrFail (knotR al fr rt (fun _ g => g) T fi (inlFns fns) n s a m) Q := by
+  refine (knotR_inl fns hN hno inlineDec (fun q hq n F a m hm => ?_) n s a m hm).okOrFail h
+  have hd : knotR al fr rt (fun _ g => g) T fi fns n (sym "pg_dec") =
+      runFuncCFG T (knotR al fr rt (fun _ g => g) T fi fns n) (fi + 6) DecC.code := by
+    funext a m; exact (knotR_fix n _ a m).trans (rcGR_dec _ a m)
+  exact inlineDec_refinesN (hD q hq) (by rw [hd]; exact decFast_head DecCF.head fi) (hN n) F a hm
 
 /-- **With both inline paths.** -/
 theorem knotAR_okOrFail (hr : OracleNLA rt) {fns : List (ByteArray × Nat × MFunc)}
@@ -226,13 +259,12 @@ theorem knotAR_okOrFailD (hr : OracleNLA rt) {fns : List (ByteArray × Nat × MF
     (hD : ∀ q ∈ fns, inlOK q.2.2 = true) (hno : NoBig fns)
     {n : Nat} {s : ByteArray} {a : Array RuntimeValue} {m : MemoryState} (hm : NLA m)
     {Q : MemoryState × Array RuntimeValue → Prop} (h : OkOrFail (knotAR rt T fi fns n s a m) Q) :
-    OkOrFail (knotAR rt T fi (inlFns fns) n s a m) Q := by
-  refine (knotAR_inl hr fns hno inlineDec (fun q hq n F a m hm => ?_) n s a m hm).okOrFail h
-  exact inlineDec_refinesN (hD q hq) (by rw [knotAR_dec]; exact decFast_N fi) (knotAR_nla hr fns n) F a hm
+    OkOrFail (knotAR rt T fi (inlFns fns) n s a m) Q :=
+  knotR_okOrFailD (knotAR_nla hr fns) hD hno hm h
 
 /-! ## The flag `natTag` -/
 
-theorem chainR_oref {E' E : CallOracle} (hE : ORef E' E) :
+theorem chainR_oref [DecC] {E' E : CallOracle} (hE : ORef E' E) :
     ∀ k, ORef (chainF (rcGR al fr T fi E') k) (chainF (rcGR al fr T fi E) k)
   | 0 => fun _ _ _ => RefR.refl _
   | k + 1 => fun s a m => by
@@ -251,7 +283,7 @@ theorem chainR_oref {E' E : CallOracle} (hE : ORef E' E) :
     · exact hE s a m
 
 /-- The limit refines the limit when its outer oracle does. -/
-theorem limR_oref {E' E : CallOracle} (hE : ORef E' E) :
+theorem limR_oref [DecC] {E' E : CallOracle} (hE : ORef E' E) :
     ORef (limF (rcGR al fr T fi E')) (limF (rcGR al fr T fi E)) := by
   intro s a m
   by_cases hex : ∃ n, chainF (rcGR al fr T fi E') n s a m ≠ .fail none
@@ -267,10 +299,10 @@ theorem limR_oref {E' E : CallOracle} (hE : ORef E' E) :
     · rw [limF_eq rcGR_mono hr]; exact h
   · unfold limF; rw [dite_eq_right hex]; exact trivial
 
-/-- **Every level of the knot with the flag refines the level without it.** -/
-theorem knotAR_tag (fi : Nat) {on : Bool} {fns : List (ByteArray × Nat × MFunc)}
+/-- **Every level of the knot with the flag refines the level without it**, for any allocator. -/
+theorem knotR_tag [DecC] (fi : Nat) {on : Bool} {fns : List (ByteArray × Nat × MFunc)}
     (h : on = true → ∀ q ∈ fns, PureVeir.Proof.RcTag.tagOK q.2.2 = true) :
-    ∀ n, ORef (knotAR rt T fi (tagFns on fns) n) (knotAR rt T fi fns n)
+    ∀ n, ORef (knotR al fr rt (fun _ g => g) T fi (tagFns on fns) n) (knotR al fr rt (fun _ g => g) T fi fns n)
   | 0 => fun _ _ _ => RefR.refl _
   | n + 1 => by
     refine limR_oref fun s a m => ?_
@@ -283,13 +315,20 @@ theorem knotAR_tag (fi : Nat) {on : Bool} {fns : List (ByteArray × Nat × MFunc
     | none => exact RefR.refl _
     | some q =>
       exact refR_trans (tagFn_ref T _ (fun ho => h ho q (List.mem_of_find?_eq_some hq)) _ a m)
-        (runFuncCFG_oref (knotAR_tag fi h n) _ _ a m)
+        (runFuncCFG_oref (knotR_tag fi h n) _ _ a m)
+
+theorem knotR_tag_okOrFail [DecC] {fuel n : Nat} {on : Bool} {t : List (ByteArray × MFunc)}
+    (h : tagOKT on t = true) {s : ByteArray} {a : Array RuntimeValue} {m : MemoryState}
+    {Q : MemoryState × Array RuntimeValue → Prop}
+    (hk : OkOrFail (knotR al fr rt (fun _ g => g) T fi (fueled fuel t) n s a m) Q) :
+    OkOrFail (knotR al fr rt (fun _ g => g) T fi (fueled fuel (tagT on t)) n s a m) Q := by
+  rw [← tagFns_fueled]
+  exact (knotR_tag fi (tagOKT_sound h fuel) n s a m).okOrFail hk
 
 theorem knotAR_tag_okOrFail {fuel n : Nat} {on : Bool} {t : List (ByteArray × MFunc)}
     (h : tagOKT on t = true) {s : ByteArray} {a : Array RuntimeValue} {m : MemoryState}
     {Q : MemoryState × Array RuntimeValue → Prop} (hk : OkOrFail (knotAR rt T fi (fueled fuel t) n s a m) Q) :
-    OkOrFail (knotAR rt T fi (fueled fuel (tagT on t)) n s a m) Q := by
-  rw [← tagFns_fueled]
-  exact (knotAR_tag fi (tagOKT_sound h fuel) n s a m).okOrFail hk
+    OkOrFail (knotAR rt T fi (fueled fuel (tagT on t)) n s a m) Q :=
+  knotR_tag_okOrFail h hk
 
 end PureVeir.Proof.Arena

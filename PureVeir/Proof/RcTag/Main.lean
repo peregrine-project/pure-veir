@@ -94,7 +94,7 @@ theorem rcMainRSE_num_freed_emit_tag [OvfRt] (on : Bool) {e : FVarId} {sg8 sg : 
     (har : Live.Reu.arR dr ss root = 0)
     {n₀ k : Nat} (hsrc : callDecl (progC ds) n₀ root [] = .ok (.num k))
     (hret : ∃ n₁ w, callDecl (Live.Reu.progR dr ss) n₁ root [] = .ok w)
-    (hcost : costF (Live.Reu.progR dr ss) root [] < 2 ^ 32) {m : MemoryState} (hinv : HeapInv m)
+    (_hcost : costF (Live.Reu.progR dr ss) root [] < 2 ^ 32) {m : MemoryState} (hinv : HeapInv m)
     (hgl : GlobalsOK m) (hnla : NLA m) (n : Nat) :
     OkOrFail (knotRCN T fi (fueled (fuel + 4) (tagT on (inlT (Live.Reu.tableR dr ss Cs Bs)))) n
         (sym (mangle (nameStr root))) #[] m)
@@ -103,7 +103,7 @@ theorem rcMainRSE_num_freed_emit_tag [OvfRt] (on : Bool) {e : FVarId} {sg8 sg : 
   refine knotRCN_tag_okOrFail htag (noBig_inlT hbig (fuel + 4)) ?_
   obtain ⟨n₁, w, hw⟩ := hret
   have := Live.Reu.rcMainR_num_freed_inl hT8 hT hT16 hT64 hTp fi fuel h hcomp hinl hroot har
-    (Live.Reu.callDecl_link (Live.Reu.simProgB_sound hsim) hrs (callDecl_subD hok hsrc) hw) hcost hinv hgl
+    (Live.Reu.callDecl_link (Live.Reu.simProgB_sound hsim) hrs (callDecl_subD hok hsrc) hw) hinv hgl
     hnla n
   rwa [inlFns_fueled] at this
 

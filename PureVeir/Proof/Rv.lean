@@ -202,7 +202,7 @@ theorem RObj_kind {R : RtCtx} {m : MemoryState} {i : CtorInfo} {os : List IVal}
     RObj R m (.ctor i os sc) a ↔ R.kinds.At m (.ctor i os sc) a := by
   rw [RObj]; simp [hp]
 
-/-- Without further kinds: the relation of the earlier rows. -/
+/-- Without further kinds: the relation `RObj`. -/
 theorem RObj_ctorN {R : RtCtx} [NoKinds R] {m : MemoryState} {i : CtorInfo} {os : List IVal}
     {sc : List (Nat × Nat)} {a : Nat} :
     RObj R m (.ctor i os sc) a ↔

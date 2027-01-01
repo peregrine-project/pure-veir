@@ -54,7 +54,7 @@ def compsOKR (C : List ByteArray) (t : List (ByteArray × MFunc)) : Bool :=
 /-! ## The oracles are related -/
 
 section
-variable {al fr : AllocFn} {fi : Nat} {E : CallOracle}
+variable {al fr : AllocFn} {fi : Nat} {E : CallOracle} [DecC]
 
 theorem rcGR_free (c : CallOracle) (a : Array RuntimeValue) (m : MemoryState) :
     rcGR al fr T fi E c (sym "pg_free") a m = fr a m := by
@@ -65,8 +65,8 @@ theorem rcGR_alloc (c : CallOracle) (a : Array RuntimeValue) (m : MemoryState) :
   simp only [rcGR, if_neg symad, if_neg symai, if_neg symaf, if_true]
 
 theorem rcGR_dec (c : CallOracle) (a : Array RuntimeValue) (m : MemoryState) :
-    rcGR al fr T fi E c (sym "pg_dec") a m = runFuncCFG T c (fi + 6) Free.decFnNLit a m := by
-  simp only [rcGR, if_true]
+    rcGR al fr T fi E c (sym "pg_dec") a m = runFuncCFG T c (fi + 6) DecC.code a m := by
+  simp only [rcGR, ite_true]
 
 theorem rcGR_inc (c : CallOracle) (a : Array RuntimeValue) (m : MemoryState) :
     rcGR al fr T fi E c (sym "pg_inc") a m = runFuncCFG T c (fi + 4) incFnLit a m := by
@@ -191,7 +191,7 @@ theorem chain_orcR (hT : TyOK T) (hs : TabOK C t) {rtW : W → CallOracle}
         rw [hsd] at hf; cases hf
         intro H L M m hm vs us hv
         exact SimO.congr (fun_sound hT ih hokd.1 (fi + 6) (.inr hokd.2) H L M m hm vs us hv)
-          (fun i => by dsimp only; rw [hW, rcGR_dec]) (rcGR_dec _ _ _)
+          (fun i => by dsimp only; rw [hW, rcGR_dec]; rfl) (rcGR_dec _ _ _)
       by_cases hi : f = sym "pg_inc"
       · subst hi
         rw [hsi] at hf; cases hf

@@ -2,6 +2,7 @@ module
 
 public import PureVeir.Compiler.Mlir
 public import PureVeir.Semantics.Impure
+public import PureVeir.Semantics.NatCall
 public import Std.Data.HashMap
 import all Lean.Compiler.LCNF.Basic
 
@@ -137,11 +138,12 @@ def builtinSig (f : Name) : Option (List RTy × RTy) :=
   | ``Nat.land | ``Nat.lor | ``Nat.xor | ``Nat.shiftRight => some ([.obj, .obj], .obj)
   | ``Nat.decEq | ``Nat.decLt | ``Nat.decLe | ``Nat.beq | ``Nat.blt | ``Nat.ble =>
     some ([.obj, .obj], .u 8)
-  | ``Nat.pred | ``Nat.log2 => some ([.obj], .obj)
-  | ``Nat.pow | ``Nat.shiftLeft | ``Nat.gcd => some ([.obj, .obj], .obj)
+  | ``Nat.pred => some ([.obj], .obj)
   | ``getObjTagNat => some ([.obj, .obj], .obj)
   | ``Char.ofNatAux => some ([.obj, .obj], .u 32)
-  | f => (uintOp? f).bind fun (w, op) => uintSig w op
+  | f => match natCall? f with
+    | some e => some (List.replicate e.ar .obj, .obj)
+    | none => (uintOp? f).bind fun (w, op) => uintSig w op
 
 /-- The signature of a realised builtin of pass B's table (`realCall?`): objects. -/
 def realSig? (f : Name) : Option (List RTy × RTy) :=
@@ -863,6 +865,7 @@ def natBigFn? : Name → Option String
   | ``Nat.lor => some "lean_nat_big_lor"
   | ``Nat.xor => some "lean_nat_big_xor"
   | ``Nat.shiftRight => some "lean_nat_big_shiftr"
+  | ``Nat.shiftLeft => some "lean_nat_shiftl"
   | ``Nat.decEq | ``Nat.beq => some "lean_nat_big_eq"
   | ``Nat.decLt | ``Nat.blt => some "lean_nat_big_lt"
   | ``Nat.decLe | ``Nat.ble => some "lean_nat_big_le"
@@ -894,25 +897,22 @@ def rtExterns : List MFunc :=
    { name := "lean_uint16_of_big_nat", params := [.ptr], ret := .i 16, blocks := [] },
    { name := "lean_uint32_of_big_nat", params := [.ptr], ret := .i 32, blocks := [] },
    { name := "lean_uint64_of_big_nat", params := [.ptr], ret := .i 64, blocks := [] },
-   { name := "lean_usize_of_big_nat", params := [.ptr], ret := .i 64, blocks := [] },
-   { name := "lean_nat_pow", params := [.ptr, .ptr], ret := .ptr, blocks := [] },
-   { name := "lean_nat_shiftl", params := [.ptr, .ptr], ret := .ptr, blocks := [] },
-   { name := "lean_nat_gcd", params := [.ptr, .ptr], ret := .ptr, blocks := [] },
-   { name := "lean_nat_log2", params := [.ptr], ret := .ptr, blocks := [] }]
+   { name := "lean_usize_of_big_nat", params := [.ptr], ret := .i 64, blocks := [] }] ++
+  natCalls.map fun e => { name := e.sym, params := List.replicate e.ar .ptr, ret := .ptr, blocks := [] }
 
-/-- The builtins whose emitted function is one call of a runtime entry point on both arguments,
-    boxed or not (`lean.h`, borrowed arguments), as Lean's C back end calls them. -/
-def natCallFn? : Name → Option String
-  | ``Nat.pow => some "lean_nat_pow"
-  | ``Nat.shiftLeft => some "lean_nat_shiftl"
-  | ``Nat.gcd => some "lean_nat_gcd"
-  | _ => none
+/-- `n` fresh registers with the base `x`: the parameters of an emitted builtin. -/
+def freshXs : Nat → GenM (List String)
+  | 0 => pure []
+  | n + 1 => do return (← fresh "x") :: (← freshXs n)
 
-/-- The builtins whose emitted function is one call of a runtime entry point on their one
-    argument, boxed or not (`lean.h`, a borrowed argument), as Lean's C back end calls them. -/
-def natCall1Fn? : Name → Option String
-  | ``Nat.log2 => some "lean_nat_log2"
-  | _ => none
+/-- The body of a linked primitive (`natCalls`): one call of the entry point `g` on all the `n` arguments,
+    boxed or not (borrowed arguments), as Lean's C back end calls the functions of `lean.h`. The entry of
+    `Nat.shiftLeft` has a short way before its call (`builtinBody`), and does not use this body. -/
+def linkedBody (n : Nat) (g : String) : GenM Unit := do
+  let xs ← freshXs n
+  let u ← fresh
+  emit (.call u .ptr g (xs.map (·, .ptr)))
+  terminate (.ret (u, .ptr))
 
 /-- The realised `Array` and `Int` builtins of pass B's table: the arity of the
     λpure builtin (erased type arguments and proofs included, as pass B passes them), the indices
@@ -974,9 +974,9 @@ def realUpdG (g : String) : Bool :=
   g == "lean_array_push" || g == "lean_array_set" || g == "lean_array_fset" ||
     g == "lean_array_fswap" || g == "lean_array_swap" || g == "lean_array_pop"
 
-/-- `pg_arr_inc(o)`: `m_rc + 1` unless `o` is a box or persistent (`m_rc = 0`); the body of the owned-only
-    `pg_inc` (`incFn`) under a name of its own, so that a module of the route with reference
-    counts (which adds `pg_inc`) can hold both. -/
+/-- `pg_arr_inc(o)`: `m_rc + 1` unless `o` is a box or persistent (`m_rc = 0`): the owned-only
+    `pg_inc` (`incFn`) without the test for the largest count, under a name of its own, so that a module of the route with
+    reference counts (which adds `pg_inc`) can hold both. -/
 def arrIncFn : MFunc :=
   { name := "pg_arr_inc", params := [MTy.ptr], ret := MTy.ptr,
     blocks := [
@@ -1099,17 +1099,26 @@ def builtinBody (f : Name) : GenM Unit := do
   match f with
   | ``Nat.add => ret (← bin "add") true
   | ``Nat.mul =>
-    -- both factors below 2^31: the product is below 2^62
-    let lim ← constI 64 (2 ^ 31)
-    let ab ← bin "or"
-    let ok ← fresh; emit (.icmp ok 6 (.i 64) ab lim)
+    -- the 128 bits of `2a · b`: the high word is 0 exactly when `a · b < 2^63`, and then the low
+    -- word with the low bit set is the box of the product
+    let a2 ← fresh; emit (.binop a2 "sub" (.i 64) ints.head! one)
+    let x ← fresh; emit (.cast x "zext" (.i 64) (.i 128) a2)
+    let y ← fresh; emit (.cast y "zext" (.i 64) (.i 128) b)
+    let p ← fresh; emit (.binop p "mul" (.i 128) x y)
+    let c64 ← constI 128 64
+    let h ← fresh; emit (.binop h "lshr" (.i 128) p c64)
+    let hi ← fresh; emit (.cast hi "trunc" (.i 128) (.i 64) h)
+    let ok ← fresh; emit (.icmp ok 0 (.i 64) hi zero)
     terminate (.condBr ok "mul" [] "omul" [])
-    -- a factor of `2^31` or more: `lean_nat_overflow_mul` (which boxes a small product)
+    -- a product of `2^63` or more: `lean_nat_overflow_mul`
     startBlock "omul" []
     let u ← fresh; emit (.call u .ptr "lean_nat_overflow_mul" [(a, .i 64), (b, .i 64)])
     terminate (.ret (u, .ptr))
     startBlock "mul" []
-    ret (← bin "mul") false
+    let lo ← fresh; emit (.cast lo "trunc" (.i 128) (.i 64) p)
+    let w ← fresh; emit (.binop w "or" (.i 64) lo one)
+    let r ← fresh; emit (.cast r "inttoptr" (.i 64) .ptr w)
+    terminate (.ret (r, .ptr))
   | ``Nat.sub =>
     let lt ← fresh; emit (.icmp lt 6 (.i 64) a b)
     terminate (.condBr lt "zero" [] "sub" [])
@@ -1135,6 +1144,30 @@ def builtinBody (f : Name) : GenM Unit := do
     terminate (.br "box" [(zero, .i 64)])
     startBlock "shr" []
     ret (← bin "lshr") false
+  | ``Nat.shiftLeft =>
+    let c64 ← constI 64 64
+    let lt ← fresh; emit (.icmp lt 6 (.i 64) b c64)
+    terminate (.condBr lt "shl" [] "slow" [])
+    -- a shift of 64 or more, or a result of `2^63` or more: `lean_nat_shiftl`
+    startBlock "slow" []
+    let u ← fresh; emit (.call u .ptr "lean_nat_shiftl" bargs)
+    terminate (.ret (u, .ptr))
+    startBlock "shl" []
+    -- the 128 bits of `2a · 2^b`, with the test of `Nat.mul`
+    let a2 ← fresh; emit (.binop a2 "sub" (.i 64) ints.head! one)
+    let x ← fresh; emit (.cast x "zext" (.i 64) (.i 128) a2)
+    let y ← fresh; emit (.cast y "zext" (.i 64) (.i 128) b)
+    let p ← fresh; emit (.binop p "shl" (.i 128) x y)
+    let w64 ← constI 128 64
+    let h ← fresh; emit (.binop h "lshr" (.i 128) p w64)
+    let hi ← fresh; emit (.cast hi "trunc" (.i 128) (.i 64) h)
+    let ok ← fresh; emit (.icmp ok 0 (.i 64) hi zero)
+    terminate (.condBr ok "fit" [] "slow" [])
+    startBlock "fit" []
+    let lo ← fresh; emit (.cast lo "trunc" (.i 128) (.i 64) p)
+    let w ← fresh; emit (.binop w "or" (.i 64) lo one)
+    let r ← fresh; emit (.cast r "inttoptr" (.i 64) .ptr w)
+    terminate (.ret (r, .ptr))
   | ``Nat.pred =>
     let z ← fresh; emit (.icmp z 0 (.i 64) a zero)
     terminate (.condBr z "zero" [] "dec" [])
@@ -1241,16 +1274,8 @@ def compileBuiltin (P : IProg) (f : Name) : Except CompileError MFunc := do
     | some (w, op) => uintBody (uintTyName f) w op ps r
     | none =>
       if f == ``Char.ofNatAux then uintBody `Char 32 "ofNat" ps r
-      else if let some g := natCallFn? f then do
-        -- one call of the runtime's entry point `g` (`natCallFn?`) on both arguments
-        let x0 ← fresh "x"; let x1 ← fresh "x"
-        let u ← fresh; emit (.call u .ptr g [(x0, .ptr), (x1, .ptr)])
-        terminate (.ret (u, .ptr))
-      else if let some g := natCall1Fn? f then do
-        -- one call of the runtime's entry point `g` (`natCall1Fn?`) on the argument
-        let x0 ← fresh "x"
-        let u ← fresh; emit (.call u .ptr g [(x0, .ptr)])
-        terminate (.ret (u, .ptr))
+      else if f == ``Nat.shiftLeft then builtinBody f
+      else if let some e := natCall? f then linkedBody e.ar e.sym
       else if f == ``getObjTagNat then do
         let _ ← fresh "x"; let x ← fresh "x"
         let t ← objTag x
@@ -1283,6 +1308,10 @@ structure Compiled where
   widths : List ((Name × Nat) × Nat)
   deriving Inhabited
 
+/-- **The bound of the worklists**: the emitter and the passes treat at most 10^12 names (declarations and calls) in one
+    program. The number only makes the loops end; the loops stop when no name is left. -/
+abbrev maxNames : Nat := 1000000000000
+
 /-- Compile the declarations of `P` reachable from `roots`, the companions `f._clo` of the names
     used in `pap`, `pg_apply_1`, the builtins used, and the declarations of the externals
     `pg_alloc`, `pg_unsupported` and the runtime entry points the builtins call (`rtExterns`,
@@ -1296,8 +1325,8 @@ def compileProg (P : IProg) (roots : List Name) (applyN : Bool := false) (realIn
   let mut done : Array Name := #[]
   let mut funcs : Array MFunc := #[]
   let mut i := 0
-  -- the worklist `ms.refs`, which compilation extends; at most 100000 names, else an error
-  for _ in [0:100000] do
+  -- the worklist `ms.refs`, which compilation extends; at most `maxNames` names, else an error
+  for _ in [0:maxNames] do
     if h : i < ms.refs.size then
       let f := ms.refs[i]
       i := i + 1
@@ -1316,7 +1345,7 @@ def compileProg (P : IProg) (roots : List Name) (applyN : Bool := false) (realIn
         else throw (.malformed s!"unknown function {f}")
     else break
   -- the bound of the loop is reached with names left: no module without their functions
-  if i < ms.refs.size then throw (.unsupported "more than 100000 names in the worklist")
+  if i < ms.refs.size then throw (.unsupported "more than 10^12 names in the program")
   let mut arities : List (Name × Nat) := []
   for f in ms.clos do
     let (fn, ms') ← compileClo P ms f

@@ -220,6 +220,90 @@ theorem v436PrimsI_ok (c : Name) (ar : Nat) (g : List IVal → Option IVal)
     · orel_none
   · cases h
 
+theorem numOfI?_rel {a b : IVal} (h : VRel x a b) : numOfI? a = numOfI? b := by cases h <;> rfl
+
+theorem mapM_numOfI?_rel {vs ws : List IVal} (h : VRels x vs ws) : vs.mapM numOfI? = ws.mapM numOfI? := by
+  induction vs generalizing ws with
+  | nil => cases h; rfl
+  | cons a vs ih =>
+    cases h with
+    | cons hab h' => rw [List.mapM_cons, List.mapM_cons, numOfI?_rel hab, ih h']
+
+theorem bytesOfI?_rel {a b : IVal} (h : VRel x a b) : bytesOfI? a = bytesOfI? b := by
+  cases h with
+  | ctor i as bs sc hs => simp only [bytesOfI?, mapM_numOfI?_rel hs]
+  | _ => rfl
+
+theorem bytePrimsI_ok (c : Name) (ar : Nat) (g : List IVal → Option IVal)
+    (h : bytePrimsI c = some (ar, g)) : PrimOk x g := by
+  unfold bytePrimsI bytSem at h
+  split at h
+  · -- size
+    cases h
+    intro vs ws hvs
+    rcases hvs with _ | ⟨h1, _ | ⟨h2, h3⟩⟩
+    · orel_none
+    · simp only [bytesOfI?_rel h1]; exact ORel.refl x _
+    · orel_none
+  · -- get!
+    cases h
+    intro vs ws hvs
+    rcases hvs with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, h4⟩⟩⟩
+    · orel_none
+    · orel_none
+    · cases h2 <;> first | orel_none | (simp only [bytesOfI?_rel h1]; exact ORel.refl x _)
+    · orel_none
+  · -- set!
+    cases h
+    intro vs ws hvs
+    rcases hvs with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, _ | ⟨h4, h5⟩⟩⟩⟩
+    · orel_none
+    · orel_none
+    · orel_none
+    · cases h2 <;> cases h3 <;> first | orel_none | (simp only [bytesOfI?_rel h1]; exact ORel.refl x _)
+    · orel_none
+  · -- push
+    cases h
+    intro vs ws hvs
+    rcases hvs with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, h4⟩⟩⟩
+    · orel_none
+    · orel_none
+    · cases h2 <;> first | orel_none | (simp only [bytesOfI?_rel h1]; exact ORel.refl x _)
+    · orel_none
+  · -- emptyWithCapacity
+    cases h
+    intro vs ws hvs
+    rcases hvs with _ | ⟨h1, _ | ⟨h2, h3⟩⟩
+    · orel_none
+    · cases h1 <;> first | orel_none | exact ORel.refl x _
+    · orel_none
+  · -- append
+    cases h
+    intro vs ws hvs
+    rcases hvs with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, h4⟩⟩⟩
+    · orel_none
+    · orel_none
+    · simp only [bytesOfI?_rel h1, bytesOfI?_rel h2]; exact ORel.refl x _
+    · orel_none
+  · -- extract
+    cases h
+    intro vs ws hvs
+    rcases hvs with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, _ | ⟨h4, h5⟩⟩⟩⟩
+    · orel_none
+    · orel_none
+    · orel_none
+    · cases h2 <;> cases h3 <;> first | orel_none | (simp only [bytesOfI?_rel h1]; exact ORel.refl x _)
+    · orel_none
+  · -- decEq
+    cases h
+    intro vs ws hvs
+    rcases hvs with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, h4⟩⟩⟩
+    · orel_none
+    · orel_none
+    · simp only [bytesOfI?_rel h1, bytesOfI?_rel h2]; exact ORel.refl x _
+    · orel_none
+  · cases h
+
 theorem miscPrimsI_ok (c : Name) (ar : Nat) (g : List IVal → Option IVal)
     (h : miscPrimsI c = some (ar, g)) : PrimOk x g := by
   unfold miscPrimsI at h
@@ -264,7 +348,7 @@ theorem miscPrimsI_ok (c : Name) (ar : Nat) (g : List IVal → Option IVal)
     · orel_none
     · cases h1 <;> first | orel_none | exact ORel.refl x _
     · orel_none
-  · cases h
+  · exact bytePrimsI_ok _ ar g h
 
 theorem arrayPrimsI_ok (c : Name) (ar : Nat) (g : List IVal → Option IVal)
     (h : arrayPrimsI c = some (ar, g)) : PrimOk x g := by

@@ -1,6 +1,7 @@
 module
 
 public import PureVeir.Proof.RCApplyCnt
+public import PureVeir.Proof.EmitReal.CArr
 public import PureVeir.Proof.RcMain.LeakP
 import all Veir.Interpreter.Memory.Allocation
 import all Veir.Interpreter.Memory
@@ -20,8 +21,9 @@ object). `idxs e` lists the heap objects of the entry `e`: its own index, and th
 * `NumM`: how the runtime counts numbers, which `pg_dec` runs, and whether the runtime leaves work objects.
   The modes in use are `cntMode` (`PrimRun.lean`), `liveMode` (`Joint.lean`), `bigMode'` and `bigModeN`
   (`JointLink.lean`).
-* `CAny m e n`: a counted object: a constructor object or a closure with count `n`, or a number object whose
-  count is related to `n` by the mode (`CntOK`).
+* `CAny m e n`: a counted object: a constructor object or a closure with count `n`, a number object whose
+  count is related to `n` by the mode (`CntOK`), or, in a mode with `arr`, an array or a byte array with count `n` (`CSeq`).
+  `NoArr` is the class of the modes without arrays.
 * `DFrame F m m'`: `m'` differs from `m` in the count words of `F` and in the liveness of the heap objects
   `idxs e` for `e` in `F`. It is the frame of `RCCount` for the list `ext F`.
 * `UDisj U`: the entries of `U` have different heap objects, digits included.
@@ -161,7 +163,7 @@ inductive CntK where
     every number are the start of a heap object, as the code of `pg_free_big` needs; with `al` also the
     addresses of the number object and of its digits are 8 modulo 16, and those of the other counted objects 0
     modulo 16 (the model runtime of the arena route, the front-end development). `ok`: `decFn` does not fit counted
-    numbers. -/
+    numbers. `arr`: the heap can hold array objects, and `pg_dec` is `decFnNA`, which frees them (`arrOk`). -/
 class NumM where
   old : Bool
   cnt : CntK
@@ -169,6 +171,12 @@ class NumM where
   start : Prop
   al : Prop
   ok : old = true → cnt ≠ .counted
+  arr : Bool
+  arrOk : arr = true → old = false
+
+/-- **A mode without array objects.** Its counted objects are the constructor objects, the closures and the numbers. -/
+class NoArr [NumM] : Prop where
+  no : NumM.arr = false
 
 /-! ## Entries with different heap objects -/
 
@@ -253,8 +261,15 @@ theorem CntOK.eq_zero (h : NumM.cnt ≠ .counted) {n c : Nat} (hc : CntOK n c) :
   · exact ⟨hc, by assumption⟩
   · exact hc.elim
 
-/-- A counted object: a constructor object, a closure or a number object. -/
-def CAny (m : MemoryState) (e : CEnt) (n : Nat) : Prop := CObj m e n ∨ CClo m e n ∨ ∃ c, CNum m e c ∧ CntOK n c
+/-- A counted object: a constructor object, a closure, a number object or, in a mode with arrays, an array or a byte
+    array. -/
+def CAny (m : MemoryState) (e : CEnt) (n : Nat) : Prop :=
+  CObj m e n ∨ CClo m e n ∨ (∃ c, CNum m e c ∧ CntOK n c) ∨ (NumM.arr = true ∧ CSeq m e n)
+
+/-- Without arrays there are three kinds. -/
+theorem CAny.three [h0 : NoArr] {m : MemoryState} {e : CEnt} {n : Nat} (h : CAny m e n) :
+    CObj m e n ∨ CClo m e n ∨ ∃ c, CNum m e c ∧ CntOK n c :=
+  h.imp id (.imp id fun h => h.resolve_right fun h => by have := h0.no; rw [h.1] at this; cases this)
 
 omit [NumM] in
 theorem objAt_lt {m : MemoryState} {i a s : Nat} (h : ObjAt m i a s) : a + s < 2 ^ 64 := by
@@ -271,50 +286,62 @@ theorem cClo_arrI (h : CClo m e n) : arrI e = none := arrI_none fun w hw => by
   obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hw
   simpa using (h.fields k hk).1
 
-theorem CAny.even (h : CAny m e n) : e.a % 2 = 0 := by rcases h with c | c | ⟨_, c, _⟩ <;> exact c.even
-theorem CAny.ne0 (h : CAny m e n) : e.a ≠ 0 := by rcases h with c | c | ⟨_, c, _⟩ <;> exact c.ne0
-theorem CAny.obj (h : CAny m e n) : ObjAt m e.i e.a e.s := by rcases h with c | c | ⟨_, c, _⟩ <;> exact c.obj
-theorem CAny.uniq (h : CAny m e n) : ObjUniq m e.i e.a := by rcases h with c | c | ⟨_, c, _⟩ <;> exact c.uniq
+/-- An array entry has one heap object. -/
+theorem cArr_arrI (h : CArr m e n) : arrI e = none := arrI_none h.ws_lt
+
+/-- The same for an array of either kind. -/
+theorem cSeq_arrI (h : CSeq m e n) : arrI e = none := arrI_none h.ws_lt
+
+theorem CAny.even (h : CAny m e n) : e.a % 2 = 0 := by
+  rcases h with c | c | ⟨_, c, _⟩ | ⟨-, c⟩ <;> exact c.even
+theorem CAny.ne0 (h : CAny m e n) : e.a ≠ 0 := by rcases h with c | c | ⟨_, c, _⟩ | ⟨-, c⟩ <;> exact c.ne0
+theorem CAny.obj (h : CAny m e n) : ObjAt m e.i e.a e.s := by
+  rcases h with c | c | ⟨_, c, _⟩ | ⟨-, c⟩ <;> exact c.obj
+theorem CAny.uniq (h : CAny m e n) : ObjUniq m e.i e.a := by
+  rcases h with c | c | ⟨_, c, _⟩ | ⟨-, c⟩ <;> exact c.uniq
 /-- The count of a counted object, or an untracked number object. -/
 theorem CAny.count_or (h : CAny m e n) :
     BytesVal m e.a 4 n ∨ (¬ Tight e ∧ ∃ c, CNum m e c ∧ CntOK n c) := by
-  rcases h with c | c | ⟨k, c, hk⟩
+  rcases h with c | c | ⟨k, c, hk⟩ | ⟨-, c⟩
   · exact .inl c.count
   · exact .inl c.count
   · by_cases hc : NumM.cnt = .counted
     · exact .inl (hk.eq hc ▸ c.count)
     · obtain ⟨j, -, -, -, -, hw, -⟩ := id c.arr
       exact .inr ⟨fun ht => ht.elim hc fun h => by simp [arrI_num hw] at h, k, c, hk⟩
+  · exact .inl c.count
 
 theorem CAny.num_of_loose (h : CAny m e n) (ht : ¬ Tight e) : ∃ c, CNum m e c ∧ CntOK n c := by
-  rcases h with c | c | h
+  rcases h with c | c | h | ⟨-, c⟩
   · exact absurd (.inr (cObj_arrI c)) ht
   · exact absurd (.inr (cClo_arrI c)) ht
   · exact h
+  · exact absurd (.inr (cSeq_arrI c)) ht
 
 theorem CAny.count (h : CAny m e n) (ht : Tight e) : BytesVal m e.a 4 n :=
   h.count_or.resolve_right fun h => h.1 ht
 
 /-- An untracked number object has no exact count. -/
 theorem CAny.re (h : CAny m e n) (ht : ¬ Tight e) (n' : Nat) : CAny m e n' := by
-  rcases h with c | c | ⟨k, c, hk⟩
+  rcases h with c | c | ⟨k, c, hk⟩ | ⟨-, c⟩
   · exact absurd (.inr (cObj_arrI c)) ht
   · exact absurd (.inr (cClo_arrI c)) ht
-  · exact .inr (.inr ⟨k, c, hk.re (fun h => ht (.inl h)) n'⟩)
+  · exact .inr (.inr (.inl ⟨k, c, hk.re (fun h => ht (.inl h)) n'⟩))
+  · exact absurd (.inr (cSeq_arrI c)) ht
 
 theorem CAny.size (h : CAny m e n) : 8 ≤ e.s := by
-  rcases h with c | c | ⟨_, c, _⟩ <;> have := c.size <;> omega
+  rcases h with c | c | ⟨_, c, _⟩ | ⟨-, c⟩ <;> have := c.size <;> omega
 theorem CAny.lt (h : CAny m e n) : e.a + e.s < 2 ^ 64 := objAt_lt h.obj
 theorem CAny.excl (h : CAny m e n) : ∀ (j : Nat) (o : MemoryObject), m.objects[j]? = some o → j ≠ e.i →
     0 < o.size → o.base.toNat + o.size ≤ e.a ∨ e.a + e.s ≤ o.base.toNat := by
-  rcases h with c | c | ⟨_, c, _⟩ <;> exact c.excl
+  rcases h with c | c | ⟨_, c, _⟩ | ⟨-, c⟩ <;> exact c.excl
 
 /-- The heap objects of a counted object are objects of the memory. -/
 theorem CAny.idx_lt (h : CAny m e n) : ∀ i ∈ idxs e, i < m.objects.size := by
   have h0 : e.i < m.objects.size := by
     obtain ⟨o, ho, -⟩ := h.obj; exact (Array.getElem?_eq_some_iff.mp ho).1
   intro i hi
-  rcases h with c | c | ⟨_, c, _⟩
+  rcases h with c | c | ⟨_, c, _⟩ | ⟨-, c⟩
   · rw [idxs_of_none (cObj_arrI c), List.mem_singleton] at hi; exact hi ▸ h0
   · rw [idxs_of_none (cClo_arrI c), List.mem_singleton] at hi; exact hi ▸ h0
   · obtain ⟨j, b, s, d, l, hw, -, ⟨o, ho, -⟩, -⟩ := c.arr
@@ -322,29 +349,56 @@ theorem CAny.idx_lt (h : CAny m e n) : ∀ i ∈ idxs e, i < m.objects.size := b
     rcases List.mem_cons.mp hi with rfl | hi
     · exact h0
     · rw [List.mem_singleton.mp hi]; exact (Array.getElem?_eq_some_iff.mp ho).1
+  · rw [idxs_of_none (cSeq_arrI c), List.mem_singleton] at hi; exact hi ▸ h0
 
 /-- An object with a tag below 245 is a constructor object. -/
 theorem CAny.cObj_of_tag {t : Nat} (hc : CAny m e n) (ht : BytesVal m (e.a + 7) 1 t) (h245 : t < 245) :
     CObj m e n := by
-  rcases hc with c | c | ⟨k, c, hk⟩
+  rcases hc with c | c | ⟨k, c, hk⟩ | ⟨-, c⟩
   · exact c
   · have := ht.byte_unique c.tag; omega
   · have := ht.byte_unique c.tag; omega
+  · obtain ⟨t', h', htv⟩ := c.tag
+    have := htv.byte_unique ht; omega
 
 theorem CAny.cClo_of_tag (hc : CAny m e n) (ht : BytesVal m (e.a + 7) 1 245) : CClo m e n := by
-  rcases hc with c | c | ⟨k, c, hk⟩
+  rcases hc with c | c | ⟨k, c, hk⟩ | ⟨-, c⟩
   · obtain ⟨t, htl, htv⟩ := c.tag
     have := htv.byte_unique ht; omega
   · exact c
   · have := ht.byte_unique c.tag; omega
+  · obtain ⟨t', h', htv⟩ := c.tag
+    have := htv.byte_unique ht; omega
 
 theorem CAny.cNum_of_tag (hc : CAny m e n) (ht : BytesVal m (e.a + 7) 1 250) :
     ∃ c, CNum m e c ∧ CntOK n c := by
-  rcases hc with c | c | ⟨k, c, hk⟩
+  rcases hc with c | c | ⟨k, c, hk⟩ | ⟨-, c⟩
   · obtain ⟨t, htl, htv⟩ := c.tag
     have := htv.byte_unique ht; omega
   · have := ht.byte_unique c.tag; omega
   · exact ⟨k, c, hk⟩
+  · obtain ⟨t', h', htv⟩ := c.tag
+    have := htv.byte_unique ht; omega
+
+/-- An object with the tag of the arrays is an array. -/
+theorem CAny.cArr_of_tag (hc : CAny m e n) (ht : BytesVal m (e.a + 7) 1 246) : NumM.arr = true ∧ CArr m e n := by
+  rcases hc with c | c | ⟨k, c, hk⟩ | ⟨h, c | c⟩
+  · obtain ⟨t, htl, htv⟩ := c.tag
+    have := htv.byte_unique ht; omega
+  · have := ht.byte_unique c.tag; omega
+  · have := ht.byte_unique c.tag; omega
+  · exact ⟨h, c⟩
+  · have := ht.byte_unique c.tag; omega
+
+/-- An object with the tag of the byte arrays is a byte array. -/
+theorem CAny.cByt_of_tag (hc : CAny m e n) (ht : BytesVal m (e.a + 7) 1 248) : NumM.arr = true ∧ CByt m e n := by
+  rcases hc with c | c | ⟨k, c, hk⟩ | ⟨h, c | c⟩
+  · obtain ⟨t, htl, htv⟩ := c.tag
+    have := htv.byte_unique ht; omega
+  · have := ht.byte_unique c.tag; omega
+  · have := ht.byte_unique c.tag; omega
+  · have := ht.byte_unique c.tag; omega
+  · exact ⟨h, c⟩
 
 /-- The tag byte of a counted object, from the header of the view. -/
 theorem CAny.tag_of_header {U : List CEnt} {D : List Nat} {m₀ : MemoryState}
@@ -405,12 +459,13 @@ theorem CNum.setCount {n' : Nat} (hc : CNum m e n) (hs : SameOutside m m' e.a 4)
 
 theorem CAny.setCount {n' : Nat} (hc : CAny m e n) (hs : SameOutside m m' e.a 4)
     (hn : BytesVal m' e.a 4 n') (ht : Tight e) : CAny m' e n' := by
-  rcases hc with c | c | ⟨k, c, hk⟩
+  rcases hc with c | c | ⟨k, c, hk⟩ | ⟨h, c⟩
   · exact .inl (c.setCount hs hn)
   · exact .inr (.inl (c.setCount hs hn))
   · obtain ⟨j, -, -, -, -, hw, -⟩ := id c.arr
-    exact .inr (.inr ⟨n', c.setCount hs hn, CntOK.refl (ht.resolve_right fun h => by
-      rw [arrI_num hw] at h; cases h) n'⟩)
+    exact .inr (.inr (.inl ⟨n', c.setCount hs hn, CntOK.refl (ht.resolve_right fun h => by
+      rw [arrI_num hw] at h; cases h) n'⟩))
+  · exact .inr (.inr (.inr ⟨h, c.setCount hs hn⟩))
 end
 
 /-! ## Counted objects across a frame -/
@@ -454,12 +509,19 @@ theorem DFrame.cNum (h : DFrame F m m') (hc : CNum m e n) (hF : ∀ e' ∈ F, Se
       ⟨h'.1, h.objAt h'.2.1 fun e' he' => (hF e' he').1 _ (by rw [idxs_num h'.1]; simp),
         hb (by omega) (by omega) h'.2.2.1, h'.2.2.2⟩⟩
 
+theorem DFrame.cArr (h : DFrame F m m') (hc : CArr m e n) (hF : ∀ e' ∈ F, Sep e e')
+    (hF8 : ∀ e' ∈ F, 4 ≤ e'.s) : CArr m' e n := CArr.dframe h hc (ext_sep hF) (ext_size hF8)
+
+theorem DFrame.cSeq (h : DFrame F m m') (hc : CSeq m e n) (hF : ∀ e' ∈ F, Sep e e')
+    (hF8 : ∀ e' ∈ F, 4 ≤ e'.s) : CSeq m' e n := CSeq.dframe h hc (ext_sep hF) (ext_size hF8)
+
 theorem DFrame.cAny (h : DFrame F m m') (hc : CAny m e n) (hF : ∀ e' ∈ F, Sep e e')
     (hF8 : ∀ e' ∈ F, 4 ≤ e'.s) : CAny m' e n := by
-  rcases hc with c | c | ⟨k, c, hk⟩
+  rcases hc with c | c | ⟨k, c, hk⟩ | ⟨h1, c⟩
   · exact .inl (h.cObj c hF hF8)
   · exact .inr (.inl (h.cClo c hF hF8))
-  · exact .inr (.inr ⟨k, h.cNum c hF hF8, hk⟩)
+  · exact .inr (.inr (.inl ⟨k, h.cNum c hF hF8, hk⟩))
+  · exact .inr (.inr (.inr ⟨h1, h.cSeq c hF hF8⟩))
 end
 
 /-! ## Counted objects beside new objects -/
@@ -480,14 +542,15 @@ theorem CNum.fresh {m m' : MemoryState} {A : Nat} (hF : FreshAbove m m' A) {e : 
 
 theorem CAny.fresh {m m' : MemoryState} {A : Nat} (hF : FreshAbove m m' A) {e : CEnt} {n : Nat}
     (hc : CAny m e n) : CAny m' e n := by
-  rcases hc with c | c | ⟨k, c, hk⟩
+  rcases hc with c | c | ⟨k, c, hk⟩ | ⟨h1, c⟩
   · rcases PureVeir.Proof.CAny.fresh hF (.inl c) with h | h
     · exact .inl h
     · exact .inr (.inl h)
   · rcases PureVeir.Proof.CAny.fresh hF (.inr c) with h | h
     · exact .inl h
     · exact .inr (.inl h)
-  · exact .inr (.inr ⟨k, c.fresh hF, hk⟩)
+  · exact .inr (.inr (.inl ⟨k, c.fresh hF, hk⟩))
+  · exact .inr (.inr (.inr ⟨h1, c.fresh hF⟩))
 
 /-- A new object is a fresh region. -/
 theorem _root_.PureVeir.Proof.NewObj.freshAbove {m m' : MemoryState} {e : CEnt} (hN : NewObj m m' e)
@@ -551,10 +614,11 @@ theorem sum_length_sublist {G G' : List CEnt} (h : G'.Sublist G) :
 /-- The word that names the digits is the only field of a number object. -/
 theorem CAny.numWs {m : MemoryState} {e : CEnt} {n : Nat} (h : CAny m e n) (j : Nat)
     (hj : arrI e = some j) : e.ws = [numWord j] := by
-  rcases h with c | c | ⟨_, c, _⟩
+  rcases h with c | c | ⟨_, c, _⟩ | ⟨-, c⟩
   · rw [cObj_arrI c] at hj; cases hj
   · rw [cClo_arrI c] at hj; cases hj
   · obtain ⟨j', b, s, d, l, hw, -⟩ := c.arr
     rw [arrI_num hw] at hj; cases hj; exact hw
+  · rw [cSeq_arrI c] at hj; cases hj
 
 end PureVeir.Proof.RcMain.Free

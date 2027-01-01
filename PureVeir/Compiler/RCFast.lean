@@ -446,18 +446,30 @@ theorem rcProgBF_eq (P : IProg) (S : Sig) (init projB : Bool) :
 
 /-! ## Reset and reuse -/
 
+/-- `jmpsTo` without a traversal when `B` is empty. -/
+def jmpsToF (B : List FVarId) (c : Code .impure) : Bool := !B.isEmpty && jmpsTo B c
+
+theorem jmpsToF_eq (B : List FVarId) (c : Code .impure) : jmpsToF B c = jmpsTo B c := by
+  unfold jmpsToF
+  cases B with
+  | nil => rw [jmpsTo_nil]; rfl
+  | cons => rfl
+
 /-- `rrS` with one call for each alternative. -/
-def rrSF (w : FVarId) (n : Nat) : Code .impure → Code .impure × Bool
+def rrSF (jr : Bool) (w : FVarId) (n : Nat) (B : List FVarId) : Code .impure → Code .impure × Bool
   | .let d k =>
     match d.value with
     | .ctor ci args _ =>
-      if ci.size == n && ci.usize == 0 && ci.ssize == 0 && ci.cidx < 245 then
+      if ci.size == n && ci.usize == 0 && ci.ssize == 0 && ci.cidx < 245 && !jmpsToF B k then
         (.let { d with value := .fap (reuseName ci.cidx n) (#[.fvar w] ++ args) } k, true)
-      else let r := rrSF w n k; (.let d r.1, r.2)
-    | _ => let r := rrSF w n k; (.let d r.1, r.2)
-  | .jp d k => let r := rrSF w n k; (.jp d r.1, r.2)
+      else let r := rrSF jr w n B k; (.let d r.1, r.2)
+    | _ => let r := rrSF jr w n B k; (.let d r.1, r.2)
+  | .jp d k =>
+    let b := if jr then rrSF jr w n B d.value else (d.value, false)
+    let r := rrSF jr w n (needJ (b.2 || jmpsToF B d.value) d.fvarId B) k
+    (.jp (funWith d b.1) r.1, b.2 || r.2)
   | .cases cs =>
-    let rs := cs.alts.attach.map fun ⟨a, _⟩ => let r := rrSF w n a.getCode; (altWith a r.1, r.2)
+    let rs := cs.alts.attach.map fun ⟨a, _⟩ => let r := rrSF jr w n B a.getCode; (altWith a r.1, r.2)
     (.cases (cs.updateAlts (rs.map (·.1))), rs.any (·.2))
   | c => (c, false)
 termination_by c => sizeOf c
@@ -465,37 +477,39 @@ decreasing_by
   all_goals simp_wf
   all_goals first
     | omega
+    | (cases d; simp [FunDecl.value]; omega)
     | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
        have := Cases.sizeOf_alts_lt cs; omega)
 
 /-- **`rrSF` is `rrS`.** -/
-theorem rrSF_eq (w : FVarId) (n : Nat) : ∀ c : Code .impure, rrSF w n c = rrS w n c
-  | .let d k => by rw [rrSF, rrS]; simp only [rrSF_eq w n k]; rfl
-  | .jp d k => by rw [rrSF, rrS]; simp only [rrSF_eq w n k]
-  | .cases cs => by
+theorem rrSF_eq (jr : Bool) (w : FVarId) (n : Nat) : ∀ (c : Code .impure) (B : List FVarId), rrSF jr w n B c = rrS jr w n B c
+  | .let d k, B => by rw [rrSF, rrS]; simp only [rrSF_eq jr w n k, jmpsToF_eq]; rfl
+  | .jp d k, B => by rw [rrSF, rrS]; simp only [rrSF_eq jr w n k, rrSF_eq jr w n d.value, jmpsToF_eq]
+  | .cases cs, B => by
     rw [rrSF, rrS]
-    have : (cs.alts.attach.map fun ⟨a, _⟩ => let r := rrSF w n a.getCode; (altWith a r.1, r.2)) =
-        cs.alts.attach.map fun ⟨a, _⟩ => (altWith a (rrS w n a.getCode).1, (rrS w n a.getCode).2) := by
+    have : (cs.alts.attach.map fun ⟨a, _⟩ => let r := rrSF jr w n B a.getCode; (altWith a r.1, r.2)) =
+        cs.alts.attach.map fun ⟨a, _⟩ => (altWith a (rrS jr w n B a.getCode).1, (rrS jr w n B a.getCode).2) := by
       apply Array.map_congr_left
       intro a _
-      simp only [rrSF_eq w n a.1.getCode]
+      simp only [rrSF_eq jr w n a.1.getCode]
     simp only [this]
-  | .jmp .. | .return .. | .unreach .. | .uset .. | .sset .. | .inc .. | .dec .. | .oset ..
-  | .setTag .. | .del .. | .fun .. => by rw [rrSF, rrS] <;> intros <;> contradiction
+  | .jmp .., _ | .return .., _ | .unreach .., _ | .uset .., _ | .sset .., _ | .inc .., _ | .dec .., _
+  | .oset .., _ | .setTag .., _ | .del .., _ | .fun .., _ => by rw [rrSF, rrS] <;> intros <;> contradiction
 termination_by c => sizeOf c
 decreasing_by
   all_goals simp_wf
   all_goals first
     | omega
+    | (cases d; simp [FunDecl.value]; omega)
     | (have := Array.sizeOf_lt_of_mem a.2; have := Alt.sizeOf_getCode_lt a.1
        have := Cases.sizeOf_alts_lt cs; omega)
 
 /-- `tryReset` with `rrSF`. -/
-def tryResetF (chk : Bool) (z : FVarId) (n : Nat) (c : Code .impure) (rrd : Bool := false) :
+def tryResetF (chk : Bool) (z : FVarId) (n : Nat) (c : Code .impure) (rrd : RMode := false) :
     Code .impure :=
-  if rrd then (rrSF z n c).1 else
+  if rrd.d then (rrSF rrd.jp z n [] c).1 else
   let w : FVarId := ⟨.str z.name "rcbw"⟩
-  let (c', found) := rrSF w n c
+  let (c', found) := rrSF rrd.jp w n [] c
   if found then
     if chk then
       let bs : List FVarId := (List.range n).map fun i => ⟨.num (.str z.name "rcbb") i⟩
@@ -509,7 +523,7 @@ def tryResetF (chk : Bool) (z : FVarId) (n : Nat) (c : Code .impure) (rrd : Bool
       .let { fvarId := w, binderName := `w, type := objTy, value := .fap (resetName n) #[.fvar z] } c'
   else c
 
-theorem tryResetF_eq (chk : Bool) (z : FVarId) (n : Nat) (c : Code .impure) (rrd : Bool) :
+theorem tryResetF_eq (chk : Bool) (z : FVarId) (n : Nat) (c : Code .impure) (rrd : RMode) :
     tryResetF chk z n c rrd = tryReset chk z n c rrd := by
   unfold tryResetF tryReset; simp only [rrSF_eq]
 
@@ -582,21 +596,26 @@ decreasing_by
 
 /-- `rrD` in one traversal: whether `z` is free in the code, and the code with the resets (computed
     when it is asked for). -/
-def rrDF (chk : Bool) (z : FVarId) (n : Nat) (rrd : Bool) (J : FVarId → Bool) :
+def rrDF (chk : Bool) (z : FVarId) (n : Nat) (rrd : RMode) (J : FVarId → Bool) :
     Code .impure → Bool × (Unit → Code .impure)
   | .let d k =>
     let r := rrDF chk z n rrd J k
     let u := (letVars d.value).contains z
     (u || (z != d.fvarId && r.1), fun _ =>
-      if u || r.1 then .let d (r.2 ()) else tryResetF chk z n (.let d k) rrd)
+      if takes z d.value then .let d k
+      else if u || r.1 then .let d (r.2 ()) else tryResetF chk z n (.let d k) rrd)
   | .jp d k =>
-    let b := !(d.params.toList.any (·.fvarId == z)) && occ z J d.value
+    let v := rrDF chk z n rrd J d.value
+    let b := !(d.params.toList.any (·.fvarId == z)) && v.1
     let r := rrDF chk z n rrd (fun j => if j == d.fvarId then b else J j) k
-    (r.1, fun _ => if b then .jp d k else .jp d (r.2 ()))
+    (r.1, fun _ => if b then if rrd.jp then .jp (funWith d (v.2 ())) (r.2 ()) else .jp d k
+      else if !rrd.jp || r.1 then .jp d (r.2 ())
+      else tryResetF chk z n (.jp d k) rrd)
   | .cases cs =>
     let rs := cs.alts.attach.map fun ⟨a, _⟩ => (a, rrDF chk z n rrd J a.getCode)
-    (z == cs.discr || rs.any (·.2.1), fun _ =>
-      .cases (cs.updateAlts (rs.map fun r => altWith r.1 (r.2.2 ()))))
+    let o := z == cs.discr || rs.any (·.2.1)
+    (o, fun _ => if !rrd.jp || o then .cases (cs.updateAlts (rs.map fun r => altWith r.1 (r.2.2 ())))
+      else tryResetF chk z n (.cases cs) rrd)
   | c =>
     let o := occ z J c
     (o, fun _ => if o then c else tryResetF chk z n c rrd)
@@ -605,13 +624,14 @@ decreasing_by
   all_goals simp_wf
   all_goals first
     | omega
+    | (cases d; simp [FunDecl.value]; omega)
     | (rename_i h; have := Array.sizeOf_lt_of_mem h; have := Alt.sizeOf_getCode_lt a
        have := Cases.sizeOf_alts_lt cs; omega)
 
-theorem rrDF_fst (chk : Bool) (z : FVarId) (n : Nat) (rrd : Bool) : ∀ (c : Code .impure)
+theorem rrDF_fst (chk : Bool) (z : FVarId) (n : Nat) (rrd : RMode) : ∀ (c : Code .impure)
     (J : FVarId → Bool), (rrDF chk z n rrd J c).1 = occ z J c
   | .let d k, J => by rw [rrDF, occ, ← rrDF_fst chk z n rrd k]
-  | .jp d k, J => by rw [rrDF, occ, ← rrDF_fst chk z n rrd k]
+  | .jp d k, J => by rw [rrDF, occ, ← rrDF_fst chk z n rrd k, ← rrDF_fst chk z n rrd d.value]
   | .cases cs, J => by
     rw [rrDF, occ]
     dsimp only
@@ -632,11 +652,12 @@ decreasing_by
   all_goals simp_wf
   all_goals first
     | omega
+    | (cases d; simp [FunDecl.value]; omega)
     | (have := Array.sizeOf_lt_of_mem a.2; have := Alt.sizeOf_getCode_lt a.1
        have := Cases.sizeOf_alts_lt cs; omega)
 
 /-- **`rrDF` is `rrD`.** -/
-theorem rrDF_eq (chk : Bool) (z : FVarId) (n : Nat) (rrd : Bool) : ∀ (c : Code .impure)
+theorem rrDF_eq (chk : Bool) (z : FVarId) (n : Nat) (rrd : RMode) : ∀ (c : Code .impure)
     {J : FVarId → Bool} {J' : FVarId → List FVarId}, (∀ j, J j = (J' j).contains z) →
     (rrDF chk z n rrd J c).2 () = rrD chk z n J' rrd c
   | .let d k, J, J', h => by
@@ -647,19 +668,25 @@ theorem rrDF_eq (chk : Bool) (z : FVarId) (n : Nat) (rrd : Bool) : ∀ (c : Code
         ((fv J' d.value).filter fun x => !(d.params.toList.any (·.fvarId == x))).contains z := by
       rw [occ_eq z d.value h, Bool.eq_iff_iff]
       simp [List.mem_filter, and_comm]
+    have hJ : ∀ j, (if j == d.fvarId then
+          ((fv J' d.value).filter fun x => !(d.params.toList.any (·.fvarId == x))).contains z else J j) =
+        ((fun j => if j == d.fvarId then
+          (fv J' d.value).filter fun x => !(d.params.toList.any (·.fvarId == x)) else J' j) j).contains z := by
+      intro j
+      dsimp only
+      split
+      · rfl
+      · exact h j
     rw [rrDF, rrD]
-    simp only [hb]
-    rw [rrDF_eq chk z n rrd k (J' := fun j => if j == d.fvarId then
-      (fv J' d.value).filter fun x => !(d.params.toList.any (·.fvarId == x)) else J' j)]
-    intro j
-    split
-    · rfl
-    · exact h j
+    simp only [rrDF_fst, hb, rrDF_eq chk z n rrd d.value h, rrDF_eq chk z n rrd k hJ, occ_eq z k hJ, tryResetF_eq]
   | .cases cs, J, J', h => by
+    have ho : (z == cs.discr || (cs.alts.attach.map fun ⟨a, _⟩ => (a, rrDF chk z n rrd J a.getCode)).any (·.2.1)) =
+        (fv J' (.cases cs)).contains z := by
+      rw [← occ_eq z (.cases cs) h, ← rrDF_fst chk z n rrd (.cases cs), rrDF]
     rw [rrDF, rrD]
-    dsimp only
-    rw [Array.map_map]
-    congr 2
+    dsimp only at ho ⊢
+    rw [ho, Array.map_map, tryResetF_eq]
+    congr 3
     apply Array.map_congr_left
     intro a _
     simp only [Function.comp, rrDF_eq chk z n rrd a.1.getCode h]
@@ -674,12 +701,13 @@ decreasing_by
   all_goals simp_wf
   all_goals first
     | omega
+    | (cases d; simp [FunDecl.value]; omega)
     | (have := Array.sizeOf_lt_of_mem a.2; have := Alt.sizeOf_getCode_lt a.1
        have := Cases.sizeOf_alts_lt cs; omega)
 
 /-- `rrCode` with `fvD` and `rrDF`. -/
 def rrCodeF (chk : Bool) (isObj : FVarId → Bool) (J : FVarId → List FVarId)
-    (rrd : Bool := false) : Code .impure → Code .impure
+    (rrd : RMode := false) : Code .impure → Code .impure
   | .let d k => .let d (rrCodeF chk isObj J rrd k)
   | .jp d k =>
     let b := (fvD J d.value).filter fun x => !(d.params.toList.any (·.fvarId == x))
@@ -705,7 +733,7 @@ decreasing_by
        have := Cases.sizeOf_alts_lt cs; omega)
 
 /-- **`rrCodeF` is `rrCode`.** -/
-theorem rrCodeF_eq (chk : Bool) (isObj : FVarId → Bool) (rrd : Bool) : ∀ (c : Code .impure)
+theorem rrCodeF_eq (chk : Bool) (isObj : FVarId → Bool) (rrd : RMode) : ∀ (c : Code .impure)
     {J J' : FVarId → List FVarId}, (∀ j x, x ∈ J j ↔ x ∈ J' j) →
     rrCodeF chk isObj J rrd c = rrCode chk isObj J' rrd c
   | .let d k, J, J', h => by rw [rrCodeF, rrCode, rrCodeF_eq chk isObj rrd k h]

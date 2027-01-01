@@ -43,12 +43,26 @@ theorem _root_.PureVeir.Proof.RcMain.Free.CNum.of_sameOutside {m m' : MemoryStat
     fun h => (hc.start h).imp fun _ h => h.imp fun _ h => h.imp fun _ h =>
       ⟨h.1, ho h.2.1, hb (by omega) (by omega) h.2.2.1, h.2.2.2⟩⟩
 
+omit [NumM] in
+/-- An array of either kind beside a store. -/
+theorem cSeq_of_sameOutside {m m' : MemoryState} {e : CEnt} {n q len : Nat}
+    (hc : CSeq m e n) (hs : SameOutside m m' q len) (hd : e.a + e.s ≤ q ∨ q + len ≤ e.a) : CSeq m' e n := by
+  have hlt := hc.lt
+  have hsz := hc.size
+  have hb : ∀ {b k v}, e.a ≤ b → b + k ≤ e.a + e.s → BytesVal m b k v → BytesVal m' b k v :=
+    fun h1 h2 hv => hv.congr fun j hj => hs.bytes _ (by omega) (by omega)
+  obtain ⟨o, h1, h2⟩ := hc.obj
+  exact hc.move ⟨o, by rw [hs.objects]; exact h1, h2⟩ (fun j o' hj => hc.uniq j o' (by rw [← hs.objects]; exact hj))
+    (fun j o' hj => hc.excl j o' (by rw [← hs.objects]; exact hj)) (hb (Nat.le_refl _) (by omega) hc.count)
+    fun _ _ _ h1 h2 hv => hb (by omega) h2 hv
+
 theorem _root_.PureVeir.Proof.RcMain.Free.CAny.of_sameOutside {m m' : MemoryState} {e : CEnt} {n q len : Nat}
     (hc : CAny m e n) (hs : SameOutside m m' q len) (hd : e.a + e.s ≤ q ∨ q + len ≤ e.a) : CAny m' e n := by
-  rcases hc with c | c | ⟨k, c, hk⟩
+  rcases hc with c | c | ⟨k, c, hk⟩ | ⟨h1, c⟩
   · exact .inl (c.of_sameOutside hs hd)
   · exact .inr (.inl (c.of_sameOutside hs hd))
-  · exact .inr (.inr ⟨k, c.of_sameOutside hs hd, hk⟩)
+  · exact .inr (.inr (.inl ⟨k, c.of_sameOutside hs hd, hk⟩))
+  · exact .inr (.inr (.inr ⟨h1, cSeq_of_sameOutside c hs hd⟩))
 
 /-! ## The universe with other fields -/
 
@@ -271,11 +285,12 @@ theorem CClosed.part (hcl : CClosed G T) (hsub : ∀ e ∈ G', e ∈ G) (h' : CH
 theorem CHeapX.fields_lt (h : CHeapX K X U m G T) {e : CEnt} (he : e ∈ G) (hn : arrI e = none) :
     ∀ w ∈ e.ws, w < 2 ^ 64 := by
   intro w hw
-  rcases h.obj e he with c | c | ⟨k, c, -⟩
+  rcases h.obj e he with c | c | ⟨k, c, -⟩ | ⟨-, c⟩
   · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hw; simpa using (c.fields k hk).1
   · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hw; simpa using (c.fields k hk).1
   · obtain ⟨j, -, -, -, -, hws, -⟩ := c.arr
     rw [arrI_num hws] at hn; cases hn
+  · exact c.ws_lt w hw
 
 export PureVeir.Proof.RcMain.Live.Reu (view_store8)
 

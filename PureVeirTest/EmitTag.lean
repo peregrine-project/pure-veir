@@ -4,7 +4,7 @@ import PureVeir.Compiler.RCReuse
 /-!
 # The constructor test by the low bit: a comparison loop before and after
 
-`U.leb` is the comparison of unary numbers (the hot loop of `Sort` in BENCH-MEM-1). `#emit_tag f t`
+`U.leb` is the comparison of unary numbers (the hot loop of `Sort` in the memory benchmark). `#emit_tag f t`
 compiles the program of the closed term `t` twice, without and with `bitTag`, by the route without
 counts, the counted route `compileProgRC`, and the route with borrowing and reuse
 `compileProgRCBR`, and reports for the function `f` the numbers of blocks, instructions, loads,
@@ -185,7 +185,7 @@ reuse, bitTag true: blocks 37, instructions 120, loads 8, shifts 0, switches 0; 
 #emit_tag U.leb cmpLt
 
 /-! In the program of `sort` the call of `leb` is no tail call and the borrow inference lets `leb`
-borrow both arguments: on the route with reuse the loop has no counts, as in BENCH-MEM-1. -/
+borrow both arguments: on the route with reuse the loop has no counts, as in the memory benchmark. -/
 
 /--
 info: plain, bitTag false: blocks 14, instructions 36, loads 4, shifts 2, switches 2; one step from ^loop: instructions 25, loads 4, branches 7

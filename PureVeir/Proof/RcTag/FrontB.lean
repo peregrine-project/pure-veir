@@ -68,7 +68,7 @@ theorem tagFn_rt {fn : MFunc} (h : fn.name = "pg_inc" ∨ fn.name = "pg_dec") : 
 
 theorem tagFn_inc : tagFn on incFnLit = incFnLit := tagFn_rt (.inl rfl)
 
-theorem tagFn_dec : tagFn on decFnNLit = decFnNLit := tagFn_rt (.inr rfl)
+theorem tagFn_dec : tagFn on decFnI = decFnI := tagFn_rt (.inr rfl)
 
 /-- The shapes of the functions that the knot runs, from the check of the parsed module and the link
     `emit_linkB`. -/
@@ -87,7 +87,7 @@ theorem shapedN_of_parsed_tag (h : rcCheckBB e root ds projB = true) {C : Compil
     exact shapedB_sound h1
   simp only [rcOutBT, Bool.and_eq_true] at hO
   have h1 := hp _ hi (by rw [tagFn_inc]; decide +kernel)
-  have h2 := hp _ hd (by rw [tagFn_dec]; decide +kernel)
+  have h2 := hp _ hd (by rw [tagFn_dec]; exact decFnI_ne)
   rw [tagFn_inc] at h1
   rw [tagFn_dec] at h2
   refine ⟨h1, h2, fun q hq => ?_⟩
@@ -122,7 +122,6 @@ theorem rcFrontB_level_tag (hT : TOK T) (hM : RcHandlers M) (h : rcCheckBB e roo
   have hf := (letI : OvfRt := ovfOf M
     rcMainBE_num_freed_emit_tag on hT8 hT32 hT16 hT64 hTp fi fuel G.ok G.frag hown hcomp hO.1.1.1 hbig hO.2
       G.root_decl G.root_ar (callDecl_gate h1 hrun) hcost hinv hgl hnla n)
-  have hno : NoBig (fueled fuel (tableIT on e root ds projB)) := noBig_tagT (noBig_inlT hbig fuel)
   rcases hf with hf | ⟨r, hr, hq⟩
   · exact .inl hf
   · refine .inr ⟨r, hr, ?_, hq⟩
@@ -137,7 +136,7 @@ theorem rcFrontB_level_tag (hT : TOK T) (hM : RcHandlers M) (h : rcCheckBB e roo
       rw [he] at n1 n2 n3 n4
       simp [sgRt, n1, n2, n3, n4]
     obtain ⟨rt, hrt⟩ := (letI : OvfRt := ovfOf M; knotRCN_nullary hty hs hr)
-    exact (knotRCN_le_interp hT hM hty hsh hno fi n hrt (a := #[]) trivial hr).1
+    exact (knotRCN_le_interp hT hM hty hsh fi n hrt (a := #[]) trivial hnla hr).1
 
 /-- **The program theorem of the emitter with borrowed parameters, with the flag `natTag`.** The statement of
     `rcFrontB_interp` for the module `natTag on C`. -/

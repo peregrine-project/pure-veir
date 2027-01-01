@@ -3,6 +3,7 @@ module
 public import PureVeir.Proof.Arena.LinkA
 public import PureVeir.Proof.Arena.Tag
 public import PureVeir.Proof.RcTag.FrontB
+import all Init.Data.Repr
 
 /-!
 # The program theorem of the borrowing emitter with the arena
@@ -71,7 +72,7 @@ theorem arMod_funcs (C : Compiled) :
 theorem alcFn_inc : alcFn alc incFnLit = incFnLit := by
   cases alc <;> decide +kernel
 
-theorem alcFn_dec : alcFn alc decFnNLit = decFnNLit := by
+theorem alcFn_dec : alcFn alc decFnI = decFnI := by
   cases alc <;> decide +kernel
 
 theorem shapedN_arena (h : rcCheckBB e root ds projB = true) {C : Compiled}
@@ -89,7 +90,7 @@ theorem shapedN_arena (h : rcCheckBB e root ds projB = true) {C : Compiled}
     exact shapedB_sound h1
   simp only [rcOutBA, Bool.and_eq_true] at hO
   have h1 := hp _ hi (by rw [alcFn_inc, tagFn_inc]; decide +kernel)
-  have h2 := hp _ hd (by rw [alcFn_dec, tagFn_dec]; decide +kernel)
+  have h2 := hp _ hd (by rw [alcFn_dec, tagFn_dec]; exact decFnI_ne)
   rw [alcFn_inc, tagFn_inc] at h1
   rw [alcFn_dec, tagFn_dec] at h2
   refine ⟨h1, h2, fun q hq => ?_⟩
@@ -145,11 +146,6 @@ theorem rcFrontB_arena_level (hT : TOK T) (hM : ArHandlers M T) (h : rcCheckBB e
       rw [tableIA_false] at htag ⊢
       exact rcMainBE_arena_freed_call_tag on hT8 hT32 hT16 hT64 hTp fi fuel G.ok G.frag hown hcomp hinl hbig hA
         G.root_decl G.root_ar (callDecl_gate h1 hrun) hcost hst n hm htag
-  have hno : NoBig (fueled fuel (tableAT alc on e root ds projB)) := by
-    refine noBig_tagT fun q hq => ?_
-    obtain ⟨q₁, hq₁, rfl⟩ := List.mem_map.1 hq
-    obtain ⟨q₂, hq₂, rfl⟩ := List.mem_map.1 hq₁
-    exact noBig_inlT hbig fuel (q₂.1, fuel, q₂.2) (List.mem_map.2 ⟨q₂, hq₂, rfl⟩)
   rcases hf with hf | ⟨r, hr, hq⟩
   · exact .inl hf
   · refine .inr ⟨r, hr, ?_, hq⟩
@@ -164,7 +160,7 @@ theorem rcFrontB_arena_level (hT : TOK T) (hM : ArHandlers M T) (h : rcCheckBB e
       rw [he] at n1 n2 n3 n4
       simp [sgRt, n1, n2, n3, n4]
     obtain ⟨rt, hrt⟩ := (letI : OvfRt := ovfOf M; knotAN_nullary hty' hs hr)
-    exact (knotAN_le_interp hT hM hty' hsh hno fi n hrt (a := #[]) trivial hr).1
+    exact (knotAN_le_interp hT hM hty' hsh fi n hrt (a := #[]) trivial (ArStart.nla hst) hr).1
 
 /-- **The program theorem of the borrowing emitter with the arena.** `ds` is a λpure program, `root` its main
     function, `C` the emitter's output, `M` the parsed module `arMod alc on C`, whose `pg_alloc` and `pg_free`

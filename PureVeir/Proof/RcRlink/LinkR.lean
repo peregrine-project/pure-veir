@@ -15,7 +15,7 @@ import all Lean.Compiler.LCNF.Basic
 * `emit_linkR`: from the check of the data of the emitter and one successful run of `emitR`: the emitter
   accepts every declaration in the program `progR` of the reuse development (`compBR`), and the function of the
   module at each symbol of the table `tableR` is `inlineDec` of the table's function; the module has
-  the `pg_inc` and `pg_dec` of the knot. For all kinds.
+  the `pg_inc` of the knot and the `pg_dec` `decFnI`. For all kinds.
 -/
 
 @[expose] public section
@@ -33,7 +33,7 @@ structure WorkOK (P : IProg) (A : List (Decl .impure)) (root : Name) (R : List N
   none : ∀ f ∈ R, (progC A).decl? f = none → P.decl? f = none
   root_in : root ∈ R
   closed : ∀ f ∈ R, ∀ g ∈ refsN A f, g ∈ R
-  size : R.length ≤ 100000
+  size : R.length ≤ maxNames
   code : ∀ d ∈ A, ∃ b, d.value = .code b ∧ hasSelfTail d.name b = false ∧ distC b = true
   least : ∀ M : Name → Prop, M root → (∀ f, M f → ∀ g ∈ refsN A f, M g) → ∀ f ∈ R, M f
 
@@ -159,7 +159,7 @@ def all2 {α β : Type} (p : α → β → Bool) : List α → List β → Bool
 /-- **The computed check of the counted program.** -/
 def cntGate (root : Name) (X : Cnt) : Bool :=
   let R := X.R root
-  closedB root R X.all && decide (R.length ≤ 100000) && X.all.all codeOK &&
+  closedB root R X.all && decide (R.length ≤ maxNames) && X.all.all codeOK &&
   X.all.all (fun d => R.contains d.name) &&
   rcFragR X.dr X.ss X.F X.Yv (X.Cs root) (X.Bs root) &&
   decide (root ∈ X.dr.map (·.name)) && decide (arR X.dr X.ss root = 0) &&
@@ -189,7 +189,7 @@ theorem all2_left {α β : Type} {p : α → β → Bool} : ∀ {l : List α} {l
 structure CGate (root : Name) (X : Cnt) : Prop where
   root_in : root ∈ X.R root
   closed : ∀ f ∈ X.R root, ∀ g ∈ refsN X.all f, g ∈ X.R root
-  size : (X.R root).length ≤ 100000
+  size : (X.R root).length ≤ maxNames
   code : ∀ d ∈ X.all, ∃ b, d.value = .code b ∧ hasSelfTail d.name b = false ∧ distC b = true
   reached : ∀ d ∈ X.all, d.name ∈ X.R root
   frag : rcFragR X.dr X.ss X.F X.Yv (X.Cs root) (X.Bs root) = true
@@ -509,7 +509,7 @@ theorem emit_linkRC {e : FVarId} {ds : List (Decl .impure)} {K : Kd} (hX : cntOf
     (compBR X.dr X.ss = true ∧
     (∀ q ∈ tableR X.dr X.ss (X.Cs root) (X.Bs root),
       C.module.funcs.find? (fun fn => sym fn.name == q.1) = some (inlineDec q.2)) ∧
-    incFnLit ∈ C.module.funcs ∧ decFnNLit ∈ C.module.funcs) ∧
+    incFnLit ∈ C.module.funcs ∧ decFnI ∈ C.module.funcs) ∧
     ∀ s, s ∈ C.clos.map (·.1) ↔ ∃ g ∈ X.Cs root, s = mangle (nameStr g) ++ "._clo" := by
   have G := cntGate_sound h
   have O := cntOf_ok e root ds K
@@ -531,26 +531,25 @@ theorem emit_linkRC {e : FVarId} {ds : List (Decl .impure)} {K : Kd} (hX : cntOf
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
       rcases hf with rfl | rfl | rfl | rfl <;> decide +kernel)
   have hi : inlineDec incFnLit = incFnLit := by decide +kernel
-  have hd : inlineDec decFnNLit = decFnNLit := by decide +kernel
   refine ⟨⟨L.1, fun q hq => ?_, ?_, ?_⟩, fun s => ?_⟩
   · rw [hF, List.find?_map]
     have : ((fun fn : MFunc => sym fn.name == q.1) ∘ inlineDec) = fun fn => sym fn.name == q.1 := by
       funext fn; simp only [Function.comp, inlineDec_name]
     rw [this, L.2 q hq]; rfl
   · rw [hF]; exact List.mem_map.2 ⟨incFnLit, by simp, hi⟩
-  · rw [hF]; exact List.mem_map.2 ⟨decFnNLit, by simp, hd⟩
+  · rw [hF]; exact List.mem_map.2 ⟨decFnNLit, by simp, inlineDec_dec⟩
   · rw [hclos, hcl, List.mem_map]
     exact ⟨fun ⟨g, h4, h5⟩ => ⟨g, (hcs g).1 h4, h5.symm⟩, fun ⟨g, h4, h5⟩ => ⟨g, (hcs g).2 h4, h5.symm⟩⟩
 
 /-- **From the check of the emitter's data and one successful run of the emitter** with reset and reuse:
     the emitter accepts every declaration of the counted program in `progR` (`compBR`), the function of
     the module at each symbol of the table `tableR` of the reuse development is `inlineDec` of the table's function,
-    and the module has the `pg_inc` and the `pg_dec` of the knot. -/
+    and the module has the `pg_inc` of the knot and the `pg_dec` `decFnI`. -/
 theorem emit_linkR {e : FVarId} {ds : List (Decl .impure)} {K : Kd} (hX : cntOf e root ds K = X)
     (h : cntGate root X = true) {C : Compiled} (hC : emitR e root ds K = .ok C) :
     compBR X.dr X.ss = true ∧
     (∀ q ∈ tableR X.dr X.ss (X.Cs root) (X.Bs root),
       C.module.funcs.find? (fun fn => sym fn.name == q.1) = some (inlineDec q.2)) ∧
-    incFnLit ∈ C.module.funcs ∧ decFnNLit ∈ C.module.funcs := (emit_linkRC hX h hC).1
+    incFnLit ∈ C.module.funcs ∧ decFnI ∈ C.module.funcs := (emit_linkRC hX h hC).1
 
 end PureVeir.Proof.RcRlink

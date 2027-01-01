@@ -20,10 +20,11 @@ namespace PureVeir.Proof.RcMain.Live.Reu
 
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure Lean Lean.Compiler.LCNF
 
-variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [LiveB] [BorB]
+variable {ctx : FnCtx} {T : MTy → TypeAttr} {call : CallOracle} {Φ : List MBlock → Prop} [LiveB] [BorB] [CntBound]
 
+omit [CntBound] in
 /-- The registers of the arguments (`regs_mapM_var`), for variables that can be read. -/
-theorem regs_mapM_varA {R : RtCtx} [NoKinds R] {O : List FVarId} {m₀ : MemoryState} {env : Compiler.Env} {ρ : IEnv}
+theorem regs_mapM_varA {R : RtCtx} {O : List FVarId} {m₀ : MemoryState} {env : Compiler.Env} {ρ : IEnv}
     {regs : Regs} (hvs : VarState R O m₀ env ρ regs) :
     ∀ {xs : List FVarId} {ps : List RTy} {names : List MArg} {vs : List IVal},
       (∀ x ∈ xs, Acc O env x) → xs.length = ps.length →
@@ -53,7 +54,7 @@ def PrimMid (R : RtCtx) (M : MemoryState) (U : List CEnt) (env : Compiler.Env) (
       ListRel (VarAddr env regs₀) O L ∧ ListRel (VarAddr env regs₀) V Bw ∧
       CountViewD (U.map CEnt.a) D m₀' m ∧ HeapInv m₀' ∧ VS R M O V W env ρ regs₀ K G m₀' ∧
       Extends m₀ m₀' ∧ CHeap K U m G (L ++ Tx) ∧ CClosed G (L ++ Tx) ∧
-      total G (L ++ Tx) + B < 2 ^ 32 ∧ (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (L ++ Tx) ++ G.flatMap CEnt.ws) ∧
+      total G (L ++ Tx) + B < CntBound.W ∧ (∀ p ∈ Bw, p % 2 = 1 ∨ p ∈ (L ++ Tx) ++ G.flatMap CEnt.ws) ∧
       regs r = some rv ∧ ImmRv R m₀ rt w rv
 
 /-- **The code of a builtin call under the counted heap**: the invariant is kept, and the result
@@ -159,7 +160,7 @@ theorem sim_primO_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {U
         · exact hcl q (List.mem_append_right _ hq)
       · have : total G (boxWord kb :: (L ++ Tx)) = total G (L ++ Tx) + 1 := by
           simp only [total, List.length_cons]; omega
-        change total G (boxWord kb :: (L ++ Tx)) + (B - 1) < 2 ^ 32
+        change total G (boxWord kb :: (L ++ Tx)) + (B - 1) < CntBound.W
         rw [this]; omega
       · intro q hq
         rcases hBw q hq with h1 | h1
@@ -280,8 +281,9 @@ theorem sim_casesG_cntJ {sg8 : IntegerType.Signedness} (hT8 : (T (.i 8)).val = .
   refine ⟨⟨UInt64.ofNat a⟩, hrq, hnb _ _ _ hq, t, by rw [hP]; exact htag, code₀, halt,
     fun n' regs' hn' hag => ⟨⟨hnb.mono hn', hinvC.mono hnb hag⟩, rfl⟩⟩
 
+omit [CntBound] in
 /-- A new variable at a register that is set. -/
-theorem varState_insertA {R : RtCtx} [NoKinds R] {O : List FVarId} {m : MemoryState} {env : Compiler.Env} {ρ : IEnv}
+theorem varState_insertA {R : RtCtx} {O : List FVarId} {m : MemoryState} {env : Compiler.Env} {ρ : IEnv}
     {regs : Regs} {x : FVarId} {v : IVal} {s : String} {t : RTy} {rv : RuntimeValue}
     (h : VarState R O m env ρ regs) (hr : regs s = some rv) (hrel : Rv R m t v rv) (hyY : x ∉ BorB.Y) :
     VarState R (x :: O) m { env with vars := env.vars.insert x (s, t) } ((x, v) :: ρ) regs := by
@@ -307,8 +309,9 @@ theorem varState_insertA {R : RtCtx} [NoKinds R] {O : List FVarId} {m : MemorySt
       simpa using this
     exact h.held y hy a ⟨q, by simpa [Std.HashMap.getElem?_insert, hne] using h1, h2, h3⟩
 
+omit [CntBound] in
 /-- The parameters of a join point (`varState_paramsT`), which become owned. -/
-theorem varState_paramsA {R : RtCtx} [NoKinds R] {m : MemoryState} {regs : Regs} :
+theorem varState_paramsA {R : RtCtx} {m : MemoryState} {regs : Regs} :
     ∀ (ps : List (Param .impure)) (names : List String) (tys : List RTy) (vs : List IVal)
       (rvs : List RuntimeValue), names.length = ps.length → tys.length = ps.length →
       vs.length = ps.length → rvs.length = ps.length →
@@ -343,16 +346,16 @@ theorem varState_paramsA {R : RtCtx} [NoKinds R] {m : MemoryState} {regs : Regs}
 /-- **The join-point rule under the counted heap**: `jp j xs := b; k`. The continuation `k` is
     derived with the join point added to the frame (its block behaves as `b`), the body `b` for
     every argument list with the precondition, with the owned free variables `own` and the
-    parameters owned, the budget `Bj vs`. -/
+    parameters owned, the token variables `Wj`, the budget `Bj vs`. -/
 theorem sim_jp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {env : Compiler.Env} {ρ : IEnv}
-    {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B Bk : Nat} {Js : List JpC} {d : FunDecl .impure}
-    {k : Code .impure} {ps : List RTy} {own : List FVarId} {Bj : List IVal → Nat}
+    {O V : List FVarId} {W : List (FVarId × Nat)} {Tx : List Nat} {B Bk : Nat} {Js : List JpR} {d : FunDecl .impure}
+    {k : Code .impure} {ps : List RTy} {own : List FVarId} {Wj : List (FVarId × Nat)} {Bj : List IVal → Nat}
     {Pre : List IVal → Prop}
     (hps : d.params.toList.mapM (fun p => rtyOf p.type) = .ok ps) (hpo : ∀ t ∈ ps, t = .obj)
-    (hnd : (jpParams d).Nodup) (hown : ∀ z ∈ own, z ∉ jpParams d)
+    (hnd : (jpParams d).Nodup) (hown : ∀ z ∈ own, z ∉ jpParams d) (hownW : ∀ w ∈ Wj, w.1 ∉ jpParams d)
     (hjY : ∀ y ∈ BorB.Y, y ∉ jpParams d)
     (ihk : ∀ l : String, CTripleJ ctx T call
-      (JpsOK R Pg M Tx T call ((⟨d.fvarId, l, env, ρ, jpParams d, d.value, own, Bj, Pre⟩ : JpC) :: Js))
+      (JpsOK R Pg M Tx T call ((⟨⟨d.fvarId, l, env, ρ, jpParams d, d.value, own, Bj, Pre⟩, Wj⟩ : JpR) :: Js))
       (genCode { env with jps := env.jps.insert d.fvarId (l, ps) } k)
       (CntPreE R M { env with jps := env.jps.insert d.fvarId (l, ps) }
         ((d.fvarId, .jp ρ (jpParams d) d.value) :: ρ) O V W Tx (B + Bk))
@@ -362,7 +365,7 @@ theorem sim_jp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {env 
       CTripleJ ctx T call (JpsOK R Pg M Tx T call Js)
         (genCode { env with vars := foldVars (d.params.toList.zip (names.zip ps)) env.vars } d.value)
         (CntPreE R M { env with vars := foldVars (d.params.toList.zip (names.zip ps)) env.vars }
-          (bindParams ρ (jpParams d) vs) (jpParams d ++ own) [] [] Tx (Bj vs + Bk'))
+          (bindParams ρ (jpParams d) vs) (jpParams d ++ own) [] Wj Tx (Bj vs + Bk'))
         (fun rv m => ∃ w, (∃ kf, evalCode Pg kf (bindParams ρ (jpParams d) vs) d.value = .ok w) ∧
           CntPostE R BorB.K0 BorB.G0 BorB.T0 M Tx Bk' w rv m)) :
     CTripleJ ctx T call (JpsOK R Pg M Tx T call Js) (genCode env (.jp d k))
@@ -454,15 +457,17 @@ theorem sim_jp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {env 
           · rw [hreg i hi]; simp [List.getElem?_map, List.getElem?_eq_getElem h2]
         have hag0 : AgreeBelow fs2.next regs' regs'' := hagB
         -- the owned free variables: the same registers
-        have hown' : ListRel (VarAddr envB regs'') own L := by
-          refine listRel_imp_mem hL fun z hz p hp => ?_
+        have hkeep : ∀ z ∉ jpParams d, ∀ p, VarAddr env regs' z p → VarAddr envB regs'' z p := by
+          intro z hz p hp
           obtain ⟨q, hq, hr, hlt⟩ := hp
           have hzn : z ∉ (d.params.toList.zip (pnames.zip ps)).map (·.1.fvarId) := by
-            rw [hfst]; exact hown z hz
+            rw [hfst]; exact hz
           refine ⟨q, ?_, ?_, hlt⟩
           · change (foldVars _ env.vars)[z]? = _
             rw [foldVars_get_not _ _ _ hzn]; exact hq
           · rw [hag0 q ((hnb z q .obj hq).mono (by omega))]; exact hr
+        have hown' : ListRel (VarAddr envB regs'') own L :=
+          listRel_imp_mem hL fun z hz p hp => hkeep z (hown z hz) p hp
         refine hsemB' bs hresB regs'' m' ⟨hΦ, U', ?_, La ++ L, [], ?_, .nil, ?_⟩ f'
         · show NamesBelow envB (fs2.next + len)
           exact hnbB
@@ -470,7 +475,7 @@ theorem sim_jp_cntJ {R : RtCtx} [NoKinds R] {Pg : IProg} {M : MemoryState} {env 
         · apply CMem.imp hmem
           intro K G m₀ hv
           obtain ⟨hvs0, hrv, hext, hglM, hK⟩ := hv
-          refine ⟨?_, hext, hglM, [], .nil, by simpa using hK⟩
+          refine ⟨?_, hext, hglM, hK.imp fun w hw a ha => hkeep w.1 (hownW w hw) a ha⟩
           have hnY : ∀ y ∈ BorB.Y, y ∉ (d.params.toList.zip (pnames.zip ps)).map (·.1.fvarId) := by
             intro y hy; rw [hfst]; exact hjY y hy
           have hvs1 : VarState R own m₀ { vars := env.vars } ρ regs'' :=

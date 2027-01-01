@@ -61,25 +61,37 @@ theorem applyFn_name (P : IProg) : okName "pg_apply_1" (applyFn P) = true := by 
 theorem incFn_name (P : IProg) : okName "pg_inc" (incFn P) = true := by kernel_refl
 theorem decFn_name (P : IProg) : okName "pg_dec" (decFn P) = true := by kernel_refl
 
-/-- The builtins of `natPrimsC` are not fixed-width operations. (From Lean 4.37 on the kernel does not
+/-- The builtins of `natPrimsN` are not fixed-width operations. (From Lean 4.37 on the kernel does not
     evaluate `uintOp?`.) -/
-theorem uintOp?_natPrimsC {f : Name} (hf : f ∈ natPrimsC) : uintOp? f = none := by
+theorem uintOp?_natPrimsN {f : Name} (hf : f ∈ natPrimsN) : uintOp? f = none := by
   revert f
-  simp only [natPrimsC, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
-  and_intros <;> simp [uintOp?]
+  simp only [natPrimsN, natPrimsI, natCalls, List.map_cons, List.map_nil, List.cons_append, List.nil_append,
+    List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  and_intros <;> simp [uintOp?, uintWidth?]
+
+/-- The emitted function of each operation on words is its literal: one evaluation for each name of the list. -/
+theorem compileBuiltin_word (P : IProg) : ∀ f ∈ PureVeir.Proof.Word.natPrimsW, compileBuiltin P f = .ok ((primLit f).getD default) := by
+  simp only [PureVeir.Proof.Word.natPrimsW, List.flatMap_cons, List.flatMap_nil, List.map_cons, List.map_nil, List.append_nil,
+    List.cons_append, List.nil_append, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  and_intros <;> (simp only [compileBuiltin, uintOp?, uintWidth?, Option.map_some]; kernel_refl)
 
 /-- **The emitted function of each builtin of `natPrimsC` is its literal.** -/
 theorem compileBuiltin_eq (P : IProg) {f : Name} (hf : f ∈ natPrimsC) :
     compileBuiltin P f = .ok ((primLit f).getD default) := by
+  rcases List.mem_append.mp hf with h | h
+  case inr => exact compileBuiltin_word P f h
   unfold compileBuiltin
-  rw [uintOp?_natPrimsC hf]
+  rw [uintOp?_natPrimsN h]
+  clear hf
   revert f
-  simp only [natPrimsC, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  simp only [natPrimsN, natPrimsI, natCalls, List.map_cons, List.map_nil, List.cons_append, List.nil_append,
+    List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
   and_intros <;> kernel_refl
 
 theorem builtinSig_natPrimsC {f : Name} (hf : f ∈ natPrimsC) : (builtinSig f).isSome = true := by
-  revert f
-  simp only [natPrimsC, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  refine natPrimsC_cases (P := fun f => (builtinSig f).isSome = true) ?_
+    (fun e he => by rw [builtinSig_call e he]; rfl) (fun h => by rw [h.sig]; rfl) hf
+  simp only [natPrimsI, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
   and_intros <;> rfl
 
 /-! ## The companions -/

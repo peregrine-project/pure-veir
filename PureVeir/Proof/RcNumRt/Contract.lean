@@ -10,7 +10,7 @@ import all Veir.Interpreter.Memory.Allocation
 # From owned numbers to the contract `RtCnt`
 
 `RetN` gives `NewNum` or a box (`RetN.cnt`), `ArgInc` gives the clause of `CntMem` for a returned argument
-(`RetA.cnt`). `cfn2_of_fn`, `cfn2_of_fnA`, `ccmp2_of_cmp`, `cfn1_of_box`: the fields of `RtCnt`, for an oracle restricted to the
+(`RetA.cnt`). `cfn2_of_fn`, `cfn2_of_fnA`, `ccmp2_of_cmp`, `cfnN_of_fn`: the fields of `RtCnt`, for an oracle restricted to the
 memories with `NLA` (`guardOracle`).
 -/
 
@@ -19,7 +19,7 @@ memories with `NLA` (`guardOracle`).
 namespace PureVeir.Proof.Mpn.Cnt
 
 open PureVeir.Proof.RcBig (Grow)
-open PureVeir.Proof.RcMain.Free (CntObj cntRep CNum NewNum CntMem Quiet NumArg NumSep CFn1 CFn2 CCmp2 ArgsOK SetAt
+open PureVeir.Proof.RcMain.Free (CntObj cntRep CNum NewNum CntMem Quiet NumArg NumSep CFn2 CFnN CCmp2 ArgsOK SetAt
   numWord idxs idxs_num argsOK_two mem_ptrArgs_two ptrArgs cntMode BigArg StartM)
 open Veir Veir.Data PureVeir.Compiler PureVeir.Impure PureVeir.Proof
 
@@ -77,7 +77,7 @@ theorem RetN.cnt {A : Pointer → Prop} {r : MemoryState × Array RuntimeValue} 
     cases hq; rw [hPa]; simp only [boxWord]; omega
   · exact .inr (.inr ⟨ptrAt p, _, rfl, hPa.symm, h.newNum h3 hi hj⟩)
 
-theorem RetA.cnt {A : Pointer → Prop} {a : Pointer} (hinv : HeapInv m) (hA : A a) (hc : NumArg True m a)
+theorem RetA.cnt {A : Pointer → Prop} {a : Pointer} {inc : Prop} (hinv : HeapInv m) (hA : A a) (hc : NumArg inc m a)
     {r : MemoryState × Array RuntimeValue} (h : RetA a.address.toNat m n r) : CntVal m A n r := by
   rcases h with h | ⟨h1, h2, h3, hw, k, h4, h5⟩
   · exact h.cnt
@@ -105,13 +105,14 @@ theorem RetA.cnt {A : Pointer → Prop} {a : Pointer} (hinv : HeapInv m) (hA : A
         fun p hp => ⟨n, List.mem_singleton.mp hp ▸ h3⟩⟩
     exact hAK.move hs (List.mem_singleton_self _) h3
 
-theorem hasCount_of_arg {a : Pointer} (h : NumArg True m a) : HasCount m a.address.toNat := by
+theorem hasCount_of_arg {a : Pointer} {inc : Prop} (h : NumArg inc m a) : HasCount m a.address.toNat := by
   intro h0
-  obtain ⟨e, n, c, h1, h2, h3, h4, h5⟩ := h.resolve_left (by omega)
+  obtain ⟨e, n, c, h1, h2, h3, h4, -⟩ := h.resolve_left (by omega)
   have h3 : c = n := h3
   subst h3
   obtain ⟨k, rfl⟩ : ∃ k, c = k + 1 := ⟨c - 1, by omega⟩
-  exact ⟨k, h1 ▸ h2.count, h5 trivial⟩
+  have hk : k + 1 < 2 ^ 32 := h2.count.1
+  exact ⟨k, h1 ▸ h2.count, hk⟩
 
 end
 
@@ -146,17 +147,44 @@ theorem ccmp2_of_cmp {rel : Nat → Nat → Bool} (h : NatCmp2N cntRep (E s) rel
   subst h1 h2
   exact ⟨⟨hinv, .inl ⟨quiet_refl _, fun p hp => by simp at hp⟩⟩, rfl⟩
 
-theorem cfn1_of_box {op : Nat → Nat} (h : NatBox1N cntRep (E s) op) : CFn1 cntRep (guardOracle E s) op := by
-  intro m p a hinv ha _
-  refine okOrFail_guard.mpr fun hn => (h m p a hinv hn ha).mono ?_
-  rintro ⟨m', rs⟩ ⟨h1, h2, h3⟩
-  simp only at h1 h3
-  subst h1 h3
-  have hPa : (ptrAt (boxWord (op a))).address.toNat = boxWord (op a) := ptrAt_address (boxWord_lt h2)
-  refine ⟨⟨hinv, .inl ⟨quiet_refl _, fun q hq => ?_⟩⟩, _, rfl, .inl ⟨h2, hPa⟩⟩
-  simp only [argPtr, Array.mk.injEq, List.cons.injEq, RuntimeValue.addr.injEq, and_true] at hq
-  cases hq; rw [hPa]; simp only [boxWord]; omega
+end
+
+/-! ## Entry points of any arity -/
+
+/-- An entry point of `ar` numbers of any size whose result is a new number: the contract of a linked primitive. -/
+def FnCN (f : Ext) (ar : Nat) (op : List Nat → Nat) : Prop :=
+  ∀ (m : MemoryState) (xs : List (Pointer × Nat)), HeapInv m → NLA m → xs.length = ar →
+    (∀ x ∈ xs, NatObj cntRep m x.1.address.toNat x.2) →
+    OkOrFail (f (linkArgs xs).toArray m) (RetN m (op (xs.map (·.2))))
+
+section
+variable {f : Ext} {op : List Nat → Nat}
+
+theorem fnCN_two (h : FnC2 f (fun _ _ => True) fun a b => op [a, b]) : FnCN f 2 op := by
+  intro m xs hinv hn hl hx
+  match xs, hl with
+  | [(p, a), (q, b)], _ =>
+    have h1 := h m _ _ a b hinv hn p.address.toNat_lt q.address.toNat_lt (hx (p, a) (by simp)) (hx (q, b) (by simp))
+      trivial
+    rw [← ptr_two] at h1; exact h1
+
+theorem fnCN_box (h : NatBox1N cntRep f fun a => op [a]) : FnCN f 1 op := by
+  intro m xs hinv hn hl hx
+  match xs, hl with
+  | [(p, a)], _ =>
+    refine (h m p a hinv hn (hx (p, a) (by simp))).mono ?_
+    rintro ⟨m', rs⟩ ⟨h1, h2, h3⟩
+    simp only at h1 h3
+    subst h1 h3
+    exact retN_box (Own.refl hinv) h2 rfl
+
+/-- An entry point that fails meets the contract at every arity. -/
+theorem fnCN_fail {ar : Nat} (h : ∀ a m, ∃ e, f a m = .fail e) : FnCN f ar op := fun _ _ _ _ _ _ => .inl (h _ _)
 
 end
+
+theorem cfnN_of_fn {E : CallOracle} {s : ByteArray} {ar : Nat} {op : List Nat → Nat} (h : FnCN (E s) ar op) :
+    CFnN cntRep (guardOracle E s) ar op := fun m xs hinv hl hx _ _ =>
+  okOrFail_guard.mpr fun hn => (h m xs hinv hn hl hx).mono fun _ h => h.cnt
 
 end PureVeir.Proof.Mpn.Cnt

@@ -2,7 +2,7 @@ module
 
 public import PureVeir.Proof.Arena.SoundF
 public import PureVeir.Proof.RcBorrow.DecN
-public import PureVeir.Proof.RcFree.DecLit
+public import PureVeir.Proof.InlineDec.DecPair
 public import PureVeir.Proof.RcMain.ProgCheckP
 import all Veir.Interpreter.Memory
 
@@ -25,10 +25,13 @@ open PureVeir.Proof.RcMain
 
 variable {T : MTy → TypeAttr}
 
-/-- `rcG` with the `pg_dec` that frees numbers. -/
+section
+variable [DecC]
+
+/-- `rcG` with the `pg_dec` of the class; without a choice the one that frees numbers. -/
 noncomputable def rcGR (al fr : AllocFn) (T : MTy → TypeAttr) (fi : Nat) (E : CallOracle) (c : CallOracle) :
     CallOracle := fun s a m =>
-  if s = sym "pg_dec" then runFuncCFG T c (fi + 6) Free.decFnNLit a m
+  if s = sym "pg_dec" then runFuncCFG T c (fi + 6) DecC.code a m
   else if s = sym "pg_inc" then runFuncCFG T c (fi + 4) incFnLit a m
   else if s = sym "pg_free" then fr a m
   else if s = sym "pg_alloc" then al a m
@@ -86,6 +89,8 @@ theorem knotR_fix (n : Nat) (s : ByteArray) (a : Array RuntimeValue) (m : Memory
       rcGR al fr T fi (extR al fr rt ent T fi fns n) (knotR al fr rt ent T fi fns n) s a m := by
   rw [knotR_eq]
   exact (limF_fix rcGR_mono rcGR_cont s a m).symm
+
+end
 
 /-! ## The worlds -/
 
